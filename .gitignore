@@ -7,6 +7,7 @@ build/*
 !build/icon-512.png
 !build/icon.svg
 !build/pulsus-lockup.png
+!build/pulsus-lockup-dark.png
 !build/pulsus-icon.png
 *.log
 .DS_Store

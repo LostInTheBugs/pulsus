@@ -1,6 +1,9 @@
 # Pulsus
 
-![Pulsus](build/pulsus-lockup.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="build/pulsus-lockup-dark.png">
+  <img alt="Pulsus" src="build/pulsus-lockup.png">
+</picture>
 
 Pulsus is a cross-platform system monitoring widget for **Windows**, **macOS** and **Linux**. It displays live hardware and system information in a compact, always-on-top widget, and can operate in **master/slave mode** to monitor multiple machines on your network from a single dashboard (local app or web browser).
 
