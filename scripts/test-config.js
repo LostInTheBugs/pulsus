@@ -7,7 +7,7 @@ const os = require('os');
 const fs = require('fs');
 
 // --- stub electron -----------------------------------------------------------
-const fakeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-config-'));
+const fakeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'pulsus-config-'));
 require.cache[require.resolve('electron')] = {
   id: 'electron', filename: 'electron', loaded: true,
   exports: {

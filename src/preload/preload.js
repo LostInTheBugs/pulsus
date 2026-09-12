@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-contextBridge.exposeInMainWorld('sysmon', {
+contextBridge.exposeInMainWorld('pulsus', {
   onSnapshot: cb => ipcRenderer.on('snapshot', (_e, snap) => cb(snap)),
   onSlaves: cb => ipcRenderer.on('slaves', (_e, list) => cb(list)),
   onConfig: cb => ipcRenderer.on('config', (_e, cfg) => cb(cfg)),

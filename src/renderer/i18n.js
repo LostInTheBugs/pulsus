@@ -100,7 +100,7 @@ const DICT = {
     'hint.logs': 'En mode esclave, les logs sont envoyés au maître et visibles dans le dashboard web (onglet Logs).',
     'hint.charts': 'Bouton 📊/📈 en haut du widget pour basculer rapidement. En mode courbes, les graphiques montrent l\'évolution sur la fenêtre d\'historique.',
     'hint.history': 'En mémoire, sur chaque machine (slave : ses propres ressources — master : les siennes + celles reçues des slaves). Visible en mode courbes et sur le dashboard web.',
-    'hint.bar': 'Windows : texte dans la zone de notification (icône SysMon avec la valeur). macOS : dans la barre de menu. Survolez pour le détail complet. Désactiver pour revenir à l\'icône radar.',
+    'hint.bar': 'Windows : texte dans la zone de notification (icône Pulsus avec la valeur). macOS : dans la barre de menu. Survolez pour le détail complet. Désactiver pour revenir à l\'icône radar.',
     'hint.port': 'Port du dashboard web / de la connexion au maître.',
     'hint.slaves': 'Gérez les slaves (validation, config) depuis le dashboard web ou cette fenêtre.',
     'hint.slavesEmpty': 'Visible uniquement en mode maître.',
@@ -239,7 +239,7 @@ const DICT = {
     'hint.logs': 'In slave mode, logs are sent to the master and visible in the web dashboard (Logs tab).',
     'hint.charts': 'Use the 📊/📈 button on the widget title bar to switch quickly. In curves mode, charts show the evolution over the history window.',
     'hint.history': 'In memory, on each machine (slave: its own resources — master: its own + those received from slaves). Visible in curves mode and on the web dashboard.',
-    'hint.bar': 'Windows: text in the notification area (SysMon icon with the value). macOS: in the menu bar. Hover for full details. Disable to go back to the radar icon.',
+    'hint.bar': 'Windows: text in the notification area (Pulsus icon with the value). macOS: in the menu bar. Hover for full details. Disable to go back to the radar icon.',
     'hint.port': 'Web dashboard / master connection port.',
     'hint.slaves': 'Manage slaves (approval, config) from the web dashboard or this window.',
     'hint.slavesEmpty': 'Only visible in master mode.',
@@ -283,4 +283,4 @@ function apply(root) {
   });
 }
 
-window.sysmonI18n = { t, apply, setLang, getLang };
+window.pulsusI18n = { t, apply, setLang, getLang };

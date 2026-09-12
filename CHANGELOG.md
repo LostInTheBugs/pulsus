@@ -1,6 +1,35 @@
 # Changelog
 
-All notable changes to SysMon are documented in this file.
+All notable changes to Pulsus are documented in this file.
+
+## [2026.09.001] — 2026-09-13
+
+### Changed
+
+- **Renamed: SysMon is now Pulsus.** New name and logo across the app
+  (window titles, widget, settings, tray, dashboard, notifications), the
+  GitHub repository (`LostInTheBugs/pulsus`) and all icons (exe/AppImage,
+  tray, taskbar, web dashboard favicon).
+- User-data folder moved from `sysmon/` to `pulsus/`: the existing folder
+  is renamed automatically on first launch (copy fallback, then fresh
+  defaults), so config, approved slaves, history and logs are kept.
+- Local identifiers renamed with the app: log file `pulsus-debug.log`,
+  cookie `pulsus_token`, dashboard `<meta>` `pulsus-token`, web theme key
+  `pulsus-theme`, preload bridge `window.pulsus`, Linux autostart file
+  `pulsus.desktop`.
+- UDP discovery announces `PULSUS_DISCOVER`/`PULSUS_MASTER`; the master
+  still answers legacy `SYSMON_DISCOVER` broadcasts and repeats its reply
+  as `SYSMON_MASTER` during the transition, so mixed old/new installs keep
+  discovering each other (the WS protocol is unchanged).
+- Update checks now target the `LostInTheBugs/pulsus` repository. Installs
+  older than this version still point at the old repository name and will
+  not detect this release automatically — install it manually once.
+
+### Added
+
+- Brand assets in `build/` (lockup, emblem, 1024/512 icons, multi-size
+  `.ico`) and favicons for the web dashboard; the emblem is shown in the
+  widget, settings and dashboard headers.
 
 ## [2026.08.045] — 2026-08-25
 

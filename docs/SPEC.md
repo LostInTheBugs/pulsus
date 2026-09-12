@@ -1,4 +1,4 @@
-# SysMon — Specification
+# Pulsus — Specification
 
 Cross-platform (Windows / macOS / Linux) system monitoring widget,
 with optional **master/slave** mode and **web access** on the master.

@@ -2,7 +2,7 @@
 // Test de l'authentification par jeton du master (T1) :
 //  - /api/* sans jeton → 401, avec Bearer / ?token= → 200
 //  - / sans jeton → 401 (page), /?token= → 302 + cookie HttpOnly
-//  - / avec cookie → 200 + meta sysmon-token injecté
+//  - / avec cookie → 200 + meta pulsus-token injecté
 //  - WebSocket sans jeton → fermé 4401, avec jeton → accepté
 const path = require('path');
 const os = require('os');
@@ -13,7 +13,7 @@ const TOKEN = 'test-token-1234567890abcdef';
 const PORT = 8711;
 
 // --- stub electron -----------------------------------------------------------
-const fakeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-auth-'));
+const fakeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'pulsus-auth-'));
 require.cache[require.resolve('electron')] = {
   id: 'electron', filename: 'electron', loaded: true,
   exports: {
@@ -70,12 +70,12 @@ async function run() {
   r = await fetch(BASE + '/?token=' + TOKEN, { redirect: 'manual' });
   const setCookie = r.headers.get('set-cookie') || '';
   check('GET /?token= → 302', r.status === 302, 'got ' + r.status);
-  check('Set-Cookie sysmon_token HttpOnly', /sysmon_token=test-token-1234567890abcdef/.test(setCookie) && /HttpOnly/.test(setCookie) && /SameSite=Strict/.test(setCookie), setCookie);
+  check('Set-Cookie pulsus_token HttpOnly', /pulsus_token=test-token-1234567890abcdef/.test(setCookie) && /HttpOnly/.test(setCookie) && /SameSite=Strict/.test(setCookie), setCookie);
 
   // 7. / avec cookie → 200 + meta injecté
-  r = await fetch(BASE + '/', { headers: { Cookie: 'sysmon_token=' + TOKEN } });
+  r = await fetch(BASE + '/', { headers: { Cookie: 'pulsus_token=' + TOKEN } });
   const html = await r.text();
-  check('GET / avec cookie → 200 + meta', r.status === 200 && html.includes('<meta name="sysmon-token" content="' + TOKEN + '">'), 'status ' + r.status);
+  check('GET / avec cookie → 200 + meta', r.status === 200 && html.includes('<meta name="pulsus-token" content="' + TOKEN + '">'), 'status ' + r.status);
 
   // 8. WebSocket sans jeton → fermé 4401
   const wsBad = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
@@ -141,7 +141,7 @@ async function run() {
   check('GET /api/slaves/:id/approve → 405', r.status === 405, 'got ' + r.status);
 
   // 13. POST avec SEUL le cookie (pas d'en-tête/query) → 401 (anti-CSRF)
-  r = await fetch(`${BASE}/api/slaves/${slaveId}/approve`, { method: 'POST', headers: { Cookie: 'sysmon_token=' + TOKEN } });
+  r = await fetch(`${BASE}/api/slaves/${slaveId}/approve`, { method: 'POST', headers: { Cookie: 'pulsus_token=' + TOKEN } });
   check('POST approve avec cookie seul → 401 (anti-CSRF)', r.status === 401, 'got ' + r.status);
 
   // 14. POST avec ?token= → autorisé (404 car id inconnu, PAS 401)
@@ -158,10 +158,10 @@ async function run() {
   // (notifyStatus journalisait l'URL complète avec ?token= — fuite
   // exploitable dès que logLevel=debug)
   await new Promise(r => setTimeout(r, 800)); // laisser la file d'écriture se vider
-  const logFile = path.join(path.dirname(config.configPath()), 'sysmon-debug.log');
+  const logFile = path.join(path.dirname(config.configPath()), 'pulsus-debug.log');
   let logText = '';
   try { logText = fs.readFileSync(logFile, 'utf8'); } catch { /* pas encore de fichier */ }
-  check('jeton absent de sysmon-debug.log', !logText.includes(TOKEN), logText.slice(-400));
+  check('jeton absent de pulsus-debug.log', !logText.includes(TOKEN), logText.slice(-400));
 
   // --- P1 : bindAddress — master en 127.0.0.1 non joignable sur une IP LAN ---
   // (le défaut DEFAULTS est 127.0.0.1 ; l'implémentation initiale écoutait en
@@ -206,9 +206,9 @@ async function run() {
     check('après régénération → /?token=NOUVEAU → 302', r.status === 302, 'got ' + r.status);
     const setCookie2 = r.headers.get('set-cookie') || '';
     check('Set-Cookie porte le NOUVEAU jeton', setCookie2.includes(TOKEN2), setCookie2);
-    r = await fetch(BASE + '/', { headers: { Cookie: 'sysmon_token=' + TOKEN2 } });
+    r = await fetch(BASE + '/', { headers: { Cookie: 'pulsus_token=' + TOKEN2 } });
     const html2 = await r.text();
-    check('dashboard avec nouveau cookie → 200 + meta NOUVEAU jeton', r.status === 200 && html2.includes(TOKEN2), 'status ' + r.status + (html2.includes('sysmon-token') ? '' : ' meta absent'));
+    check('dashboard avec nouveau cookie → 200 + meta NOUVEAU jeton', r.status === 200 && html2.includes(TOKEN2), 'status ' + r.status + (html2.includes('pulsus-token') ? '' : ' meta absent'));
     r = await fetch(BASE + '/api/logs', { headers: { Authorization: 'Bearer ' + TOKEN } });
     check('ancien jeton → 401 après régénération', r.status === 401, 'got ' + r.status);
     config.set({ authToken: TOKEN });

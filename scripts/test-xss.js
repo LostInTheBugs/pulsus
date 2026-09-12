@@ -30,7 +30,7 @@ const sandbox = {
   setInterval: () => 0, clearInterval() {},
   setTimeout, clearTimeout,
   console,
-  sysmonI18n: { t: k => k, setLang() {}, apply() {} }
+  pulsusI18n: { t: k => k, setLang() {}, apply() {} }
 };
 sandbox.window = sandbox;
 sandbox.globalThis = sandbox;

@@ -62,6 +62,7 @@ body[data-theme="light"] header { background: rgba(246,248,251,0.95); }
 body[data-theme="amoled"] header { background: rgba(0,0,0,0.95); }
 h1 { font-size: 16px; letter-spacing: 3px; color: var(--accent); }
 h1 .thin { color: var(--dim); font-weight: 400; }
+h1 img.brand { height: 18px; width: auto; vertical-align: -3px; margin-right: 2px; }
 .header-right { display: flex; align-items: center; gap: 10px; }
 .header-right button {
   background: var(--panel2); border: 1px solid var(--border); color: var(--text);

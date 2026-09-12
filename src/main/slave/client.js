@@ -45,11 +45,12 @@ function broadcastDiscovery() {
   return new Promise(resolve => {
     const sock = dgram.createSocket('udp4');
     const cfg = config.load();
-    const payload = JSON.stringify({ type: 'SYSMON_DISCOVER', name: os.hostname() });
+    const payload = JSON.stringify({ type: 'PULSUS_DISCOVER', name: os.hostname() });
     sock.on('message', (msg, rinfo) => {
       try {
         const reply = JSON.parse(msg.toString());
-        if (reply.type === 'SYSMON_MASTER') {
+        // Compat transition : les maîtres < 2026.09.001 répondent encore SYSMON_MASTER
+        if (reply.type === 'PULSUS_MASTER' || reply.type === 'SYSMON_MASTER') {
           discoveredMaster = { ip: rinfo.address, port: reply.port };
           sock.close();
           resolve(discoveredMaster);
@@ -132,7 +133,7 @@ function connect() {
   // string (validé côté master avant tout traitement de message)
   const url = `ws://${target}:${port}/ws${cfg.masterToken ? '?token=' + encodeURIComponent(cfg.masterToken) : ''}`;
   // L'URL ne doit JAMAIS être journalisée avec sa query string : le jeton du
-  // master finirait dans sysmon-debug.log (exploitable dès que logLevel=debug)
+  // master finirait dans pulsus-debug.log (exploitable dès que logLevel=debug)
   const urlForLog = url.split('?')[0];
   notifyStatus('connecting', { url: urlForLog });
   let sock;

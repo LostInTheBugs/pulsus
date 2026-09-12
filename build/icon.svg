@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 400 400">
+  <!-- Pulsus emblem: navy plaque + gold frame + pulse trace -->
+  <g transform="translate(46.15 0) scale(0.7692)">
+    <rect width="400" height="520" rx="58" fill="#082447"/>
+    <rect x="26" y="26" width="348" height="468" rx="40" fill="none" stroke="#C89E50" stroke-width="8"/>
+    <polyline points="84,260 150,260 172,296 198,144 224,376 242,260 316,260"
+              fill="none" stroke="#C89E50" stroke-width="24"
+              stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>

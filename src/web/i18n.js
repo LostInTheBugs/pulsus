@@ -78,4 +78,4 @@ function apply(root) {
   root.querySelectorAll('[data-i18n-ph]').forEach(n => { n.placeholder = t(n.dataset.i18nPh); });
 }
 
-window.sysmonI18n = { t, apply, setLang, getLang };
+window.pulsusI18n = { t, apply, setLang, getLang };

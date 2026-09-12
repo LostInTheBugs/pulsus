@@ -1,7 +1,7 @@
-# SysMon Roadmap
+# Pulsus Roadmap
 
 ## 1. Logging system (debug / info / warn / error) — ✅ DONE (2026.08.011)
-- Local level-based logs in the existing log file (`userData/sysmon-debug.log`) ✅
+- Local level-based logs in the existing log file (`userData/pulsus-debug.log`) ✅
 - File rotation (max size, history) 🔲
 - **Slave logs forwarded to the master** (dedicated WebSocket channel, buffer + backfill) ✅
 - Log view in the web dashboard (filter by host/level) ✅ — log view in the settings window 🔲
@@ -21,7 +21,7 @@
 
 ## 4. Slave updates
 - **Via the master**: the master pushes the binary/package to the slaves (grouped update)
-- **Via internet**: the slave (or the master) checks GitHub releases (`api.github.com/repos/LostInTheBugs/sysmon/releases`), compares versions, downloads and installs
+- **Via internet**: the slave (or the master) checks GitHub releases (`api.github.com/repos/LostInTheBugs/pulsus/releases`), compares versions, downloads and installs
 - Warning + changelog shown before updating, with a postpone option
 
 ## 5. Display themes — ✅ DONE (2026.08.011) + resource history & curves (2026.08.013)

@@ -1,5 +1,5 @@
 'use strict';
-// SysMon web dashboard — se connecte en WebSocket au master,
+// Pulsus web dashboard — se connecte en WebSocket au master,
 // affiche le master + tous les slaves approuvés, permet la validation.
 // Logs centralisés (master + slaves) via /api/logs.
 
@@ -16,9 +16,9 @@ const THEMES = ['dark', 'light', 'amoled', 'compact'];
 function applyTheme(t) {
   document.body.dataset.theme = t;
   document.body.classList.toggle('compact', t === 'compact');
-  localStorage.setItem('sysmon-theme', t);
+  localStorage.setItem('pulsus-theme', t);
 }
-applyTheme(localStorage.getItem('sysmon-theme') || 'dark');
+applyTheme(localStorage.getItem('pulsus-theme') || 'dark');
 document.getElementById('btn-theme').addEventListener('click', () => {
   const cur = THEMES.indexOf(document.body.dataset.theme);
   applyTheme(THEMES[(cur + 1) % THEMES.length]);
@@ -27,7 +27,7 @@ document.getElementById('btn-theme').addEventListener('click', () => {
 // --- jeton d'accès web --------------------------------------------------------
 // Le master l'injecte dans un <meta> de la page (le cookie ne suffit pas pour
 // les routes mutantes et le WebSocket). Conservé en mémoire JS uniquement.
-const TOKEN = (document.querySelector('meta[name="sysmon-token"]') || {}).content || '';
+const TOKEN = (document.querySelector('meta[name="pulsus-token"]') || {}).content || '';
 function api(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (TOKEN) headers.Authorization = 'Bearer ' + TOKEN;
@@ -44,7 +44,7 @@ function renderLogs() {
   const rows = logBuffer.filter(l => (!host || l.host === host) && LV[l.level] >= LV[lvl]);
   logsCountEl.textContent = rows.length + ' shown';
   if (!rows.length) {
-    logsEl.innerHTML = '<div class="logs-empty">' + sysmonI18n.t('dash.logsEmpty') + '</div>';
+    logsEl.innerHTML = '<div class="logs-empty">' + pulsusI18n.t('dash.logsEmpty') + '</div>';
     return;
   }
   logsEl.innerHTML = rows.slice(-300).map(l =>
@@ -141,8 +141,8 @@ function historyCharts(histKey) {
 
 // --- langue : celle du master (config.language), sinon détection navigateur ---
 api('/api/status').then(r => r.json()).then(st => {
-  sysmonI18n.setLang(st.language || 'auto');
-  sysmonI18n.apply(document);
+  pulsusI18n.setLang(st.language || 'auto');
+  pulsusI18n.apply(document);
   applyLogsFilters();
   // Mise à jour disponible → pilule cliquable vers la release GitHub
   const pill = document.getElementById('btn-update');
@@ -150,7 +150,7 @@ api('/api/status').then(r => r.json()).then(st => {
     pill.href = st.update.url;
     pill.style.display = 'inline-block';
   }
-}).catch(() => { sysmonI18n.apply(document); });
+}).catch(() => { pulsusI18n.apply(document); });
 
 // --- config à distance d'un slave ---------------------------------------------
 const cfgModal = document.getElementById('cfg-modal');
@@ -190,12 +190,12 @@ async function saveCfg() {
     const j = await r.json();
     const st = document.getElementById('cfg-status');
     st.className = 'cfg-status ' + (j.ok ? 'ok' : 'err');
-    st.textContent = j.ok ? sysmonI18n.t('dash.configSaved') : sysmonI18n.t('dash.configFailed');
+    st.textContent = j.ok ? pulsusI18n.t('dash.configSaved') : pulsusI18n.t('dash.configFailed');
     if (j.ok) setTimeout(closeCfgModal, 900);
   } catch {
     const st = document.getElementById('cfg-status');
     st.className = 'cfg-status err';
-    st.textContent = sysmonI18n.t('dash.configFailed');
+    st.textContent = pulsusI18n.t('dash.configFailed');
   }
 }
 
@@ -207,7 +207,7 @@ async function resetCfg() {
   const j = await r.json();
   const st = document.getElementById('cfg-status');
   st.className = 'cfg-status ' + (j.ok ? 'ok' : 'err');
-  st.textContent = j.ok ? sysmonI18n.t('dash.configSaved') : sysmonI18n.t('dash.configFailed');
+  st.textContent = j.ok ? pulsusI18n.t('dash.configSaved') : pulsusI18n.t('dash.configFailed');
   if (j.ok) setTimeout(closeCfgModal, 900);
 }
 
@@ -248,7 +248,7 @@ function hostCard(name, h, online, hostId) {
   html += `<div class="sub">${esc(h.host ? [h.host.platform, h.host.distro, h.host.arch, h.host.kernel].filter(Boolean).join(' · ') : '')} · ${esc(h.host ? h.host.hostname : '')}</div>`;
   if (!h.timestamp) {
     // Slave approuvé mais pas encore de données (démarrage, redémarrage…)
-    html += '<div class="wait">' + sysmonI18n.t('dash.waiting') + '</div><div class="grid"></div></div>';
+    html += '<div class="wait">' + pulsusI18n.t('dash.waiting') + '</div><div class="grid"></div></div>';
     return html;
   }
   html += '<div class="grid">';
@@ -352,7 +352,7 @@ function renderSlavesBar(slaves) {
     const div = document.createElement('div');
     div.className = 'slave-card';
     div.innerHTML = `<span>${esc(s.name)}</span><span class="meta">${esc(s.ip || '')}</span>
-      <button data-id="${s.id}" data-act="approve">${sysmonI18n.t('dash.approve')}</button><button data-id="${s.id}" data-act="reject">${sysmonI18n.t('dash.reject')}</button>`;
+      <button data-id="${s.id}" data-act="approve">${pulsusI18n.t('dash.approve')}</button><button data-id="${s.id}" data-act="reject">${pulsusI18n.t('dash.reject')}</button>`;
     div.querySelectorAll('button').forEach(btn => {
       btn.addEventListener('click', async () => {
         await api(`/api/slaves/${btn.dataset.id}/${btn.dataset.act}`, { method: 'POST' });
@@ -367,7 +367,7 @@ function applyLogsFilters() {
   if (!sel) return;
   const cur = sel.value;
   const opts = ['', ...[...logHosts].sort()];
-  sel.innerHTML = opts.map(h => `<option value="${esc(h)}">${h ? esc(h) : sysmonI18n.t('dash.allHosts')}</option>`).join('');
+  sel.innerHTML = opts.map(h => `<option value="${esc(h)}">${h ? esc(h) : pulsusI18n.t('dash.allHosts')}</option>`).join('');
   sel.value = cur;
 }
 
@@ -400,9 +400,9 @@ let lastSlavesList = [];
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws${TOKEN ? '?token=' + TOKEN : ''}`);
-  ws.onopen = () => { connEl.textContent = '● ' + sysmonI18n.t('dash.conn.online'); connEl.className = 'conn on'; ws.send(JSON.stringify({ type: 'subscribe' })); };
+  ws.onopen = () => { connEl.textContent = '● ' + pulsusI18n.t('dash.conn.online'); connEl.className = 'conn on'; ws.send(JSON.stringify({ type: 'subscribe' })); };
   ws.onmessage = e => { try { render(JSON.parse(e.data)); } catch { /* ignore */ } };
-  ws.onclose = () => { connEl.textContent = '● ' + sysmonI18n.t('dash.conn.offline') + ' — retrying…'; connEl.className = 'conn off'; setTimeout(connect, 3000); };
+  ws.onclose = () => { connEl.textContent = '● ' + pulsusI18n.t('dash.conn.offline') + ' — retrying…'; connEl.className = 'conn off'; setTimeout(connect, 3000); };
   ws.onerror = () => ws.close();
 }
 connect();

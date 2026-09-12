@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 
-const fakeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-test-'));
+const fakeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'pulsus-test-'));
 require.cache[require.resolve('electron')] = {
   id: 'electron', filename: 'electron', loaded: true,
   exports: {

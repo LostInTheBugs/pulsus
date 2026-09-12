@@ -62,7 +62,7 @@ function render() {
 $('#btnClose').addEventListener('click', () => window.close());
 $('#btnDownload').addEventListener('click', () => {
   const latest = releases[0];
-  if (latest) window.sysmon.downloadUpdate(latest);
+  if (latest) window.pulsus.downloadUpdate(latest);
 });
 
-window.sysmon.onDiffData(list => { releases = list || []; render(); });
+window.pulsus.onDiffData(list => { releases = list || []; render(); });

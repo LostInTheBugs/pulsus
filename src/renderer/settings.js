@@ -1,5 +1,5 @@
 'use strict';
-// Fenêtre de paramètres SysMon (refonte — FR, cartes, toggles).
+// Fenêtre de paramètres Pulsus (refonte — FR, cartes, toggles).
 
 const MODULE_LABELS = {
   cpu: 'CPU', memory: 'Mémoire', disks: 'Disques', battery: 'Batterie',
@@ -13,7 +13,7 @@ let currentMode = 'standalone'; // source de vérité du mode (jamais le texte d
 const $ = sel => document.querySelector(sel);
 
 async function load() {
-  config = await window.sysmon.getConfig();
+  config = await window.pulsus.getConfig();
   updateModeUI(config.mode);
   renderModules();
   refreshSlaves();
@@ -42,10 +42,10 @@ async function load() {
   $('#autoUpdate').checked = !!config.autoUpdate;
   $('#currentVersion').textContent = config.version || '—';
   // i18n : langue + étiquettes
-  sysmonI18n.setLang(config.language || 'auto');
-  sysmonI18n.apply(document);
+  pulsusI18n.setLang(config.language || 'auto');
+  pulsusI18n.apply(document);
   applyTheme(config);
-  renderUpdateResult(await window.sysmon.getUpdate());
+  renderUpdateResult(await window.pulsus.getUpdate());
 }
 
 // --- mises à jour -------------------------------------------------------------
@@ -55,30 +55,30 @@ function renderUpdateResult(u) {
   $('#btnShowDiff').style.display = 'none';
   if (!u) { box.textContent = ''; return; }
   if (u.available) {
-    box.innerHTML = sysmonI18n.t('update.available').replace('{latest}', u.latest)
-      + ' <button id="btnSeeRelease" class="mini">' + sysmonI18n.t('btn.seeRelease') + '</button>';
+    box.innerHTML = pulsusI18n.t('update.available').replace('{latest}', u.latest)
+      + ' <button id="btnSeeRelease" class="mini">' + pulsusI18n.t('btn.seeRelease') + '</button>';
     const btn = $('#btnSeeRelease');
-    if (btn) btn.addEventListener('click', () => window.sysmon.openUpdate(u.url));
+    if (btn) btn.addEventListener('click', () => window.pulsus.openUpdate(u.url));
     // Mettre à jour maintenant : télécharge l'artefact adapté à la plateforme
     $('#btnUpdateNow').style.display = '';
     $('#btnShowDiff').style.display = u.releases && u.releases.length ? '' : 'none';
   } else if (u.latest) {
-    box.textContent = sysmonI18n.t('update.upToDate');
+    box.textContent = pulsusI18n.t('update.upToDate');
     $('#btnShowDiff').style.display = u.releases && u.releases.length ? '' : 'none';
   } else {
-    box.textContent = sysmonI18n.t('update.unavailable');
+    box.textContent = pulsusI18n.t('update.unavailable');
   }
 }
 $('#btnUpdateNow').addEventListener('click', async () => {
-  const u = await window.sysmon.getUpdate();
-  if (u && u.releases && u.releases.length) window.sysmon.downloadUpdate(u.releases[0]);
+  const u = await window.pulsus.getUpdate();
+  if (u && u.releases && u.releases.length) window.pulsus.downloadUpdate(u.releases[0]);
 });
-$('#btnShowDiff').addEventListener('click', () => window.sysmon.showDiff());
+$('#btnShowDiff').addEventListener('click', () => window.pulsus.showDiff());
 
 $('#btnCheckUpdates').addEventListener('click', async () => {
   const box = $('#update-result');
-  box.textContent = sysmonI18n.t('update.checking');
-  renderUpdateResult(await window.sysmon.checkUpdate());
+  box.textContent = pulsusI18n.t('update.checking');
+  renderUpdateResult(await window.pulsus.checkUpdate());
 });
 
 // --- jeton d'accès web : afficher / copier / régénérer -----------------------
@@ -92,18 +92,18 @@ $('#btnTokenCopy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(v);
     $('#btnTokenCopy').textContent = '✓';
-    setTimeout(() => { $('#btnTokenCopy').textContent = sysmonI18n.t('btn.copy'); }, 1500);
+    setTimeout(() => { $('#btnTokenCopy').textContent = pulsusI18n.t('btn.copy'); }, 1500);
   } catch { /* presse-papiers indisponible */ }
 });
 $('#btnTokenRegen').addEventListener('click', async () => {
-  $('#authToken').value = await window.sysmon.authRegenerate();
+  $('#authToken').value = await window.pulsus.authRegenerate();
 });
 
 // Changement de langue → application en direct (sans attendre Enregistrer)
 $('#language').addEventListener('change', () => {
-  sysmonI18n.setLang($('#language').value);
-  sysmonI18n.apply(document);
-  $('#mode-badge').textContent = sysmonI18n.t('mode.' + currentMode);
+  pulsusI18n.setLang($('#language').value);
+  pulsusI18n.apply(document);
+  $('#mode-badge').textContent = pulsusI18n.t('mode.' + currentMode);
   renderModules();
 });
 
@@ -120,7 +120,7 @@ function applyTheme(cfg) {
 
 function updateModeUI(mode) {
   currentMode = mode;
-  $('#mode-badge').textContent = sysmonI18n.t('mode.' + mode);
+  $('#mode-badge').textContent = pulsusI18n.t('mode.' + mode);
   $('#mode-badge').className = 'badge ' + mode;
   document.querySelectorAll('.mode').forEach(el => {
     el.classList.toggle('active', el.dataset.mode === mode);
@@ -147,12 +147,12 @@ async function refreshSlaves() {
     box.innerHTML = '<div class="hint">Visible uniquement en mode maître.</div>';
     return;
   }
-  const list = await window.sysmon.listSlaves();
+  const list = await window.pulsus.listSlaves();
   const sig = JSON.stringify(list.map(s => [s.id, s.status, s.connected, s.ip]));
   if (sig === lastSlavesSig) return; // rien de changé → on ne réécrit pas le DOM
   lastSlavesSig = sig;
   if (!list.length) {
-    box.innerHTML = '<div class="hint">Aucun esclave pour le moment — démarrez SysMon en mode esclave sur une autre machine.<br>Astuce : si rien n\'apparaît, autorisez les ports <b>8597 TCP</b> et <b>8598 UDP</b> dans le pare-feu Windows du maître.</div>';
+    box.innerHTML = '<div class="hint">Aucun esclave pour le moment — démarrez Pulsus en mode esclave sur une autre machine.<br>Astuce : si rien n\'apparaît, autorisez les ports <b>8597 TCP</b> et <b>8598 UDP</b> dans le pare-feu Windows du maître.</div>';
     return;
   }
   box.innerHTML = '';
@@ -172,7 +172,7 @@ async function refreshSlaves() {
       </div>`;
     div.querySelectorAll('button[data-act]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        await window.sysmon.setSlave(btn.dataset.id, btn.dataset.act);
+        await window.pulsus.setSlave(btn.dataset.id, btn.dataset.act);
         refreshSlaves();
       });
     });
@@ -197,7 +197,7 @@ $('#save').addEventListener('click', async () => {
     document.querySelectorAll('input[data-module]').forEach(cb => { modules[cb.dataset.module] = cb.checked; });
     const barMetrics = [];
     document.querySelectorAll('input[data-barmetric]:checked').forEach(cb => barMetrics.push(cb.dataset.barmetric));
-    config = await window.sysmon.setConfig({
+    config = await window.pulsus.setConfig({
       mode: (document.querySelector('.mode.active') || {}).dataset?.mode || currentMode,
       webAccess: $('#webAccess').checked,
       autoApproveSlaves: $('#autoApproveSlaves').checked,
@@ -220,8 +220,8 @@ $('#save').addEventListener('click', async () => {
       modules
     });
     status.className = 'status ok';
-    status.textContent = sysmonI18n.t('status.saved');
-    $('#mode-badge').textContent = sysmonI18n.t('mode.' + currentMode);
+    status.textContent = pulsusI18n.t('status.saved');
+    $('#mode-badge').textContent = pulsusI18n.t('mode.' + currentMode);
     refreshSlaves();
   } catch (e) {
     status.className = 'status err';

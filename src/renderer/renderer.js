@@ -1,5 +1,5 @@
 'use strict';
-// SysMon widget — renderer. Reçoit les snapshots via preload et peint les sections.
+// Pulsus widget — renderer. Reçoit les snapshots via preload et peint les sections.
 
 const $ = sel => document.querySelector(sel);
 const content = $('#content');
@@ -11,33 +11,33 @@ let lastSnap = null;
 let slavesList = [];
 
 async function init() {
-  content.innerHTML = '<div class="loading">' + (window.sysmonI18n ? sysmonI18n.t('widget.loading') : 'Collecting system info…') + '</div>';
-  config = await window.sysmon.getConfig();
-  if (window.sysmonI18n) sysmonI18n.setLang(config.language);
+  content.innerHTML = '<div class="loading">' + (window.pulsusI18n ? pulsusI18n.t('widget.loading') : 'Collecting system info…') + '</div>';
+  config = await window.pulsus.getConfig();
+  if (window.pulsusI18n) pulsusI18n.setLang(config.language);
   applyTheme(config);
   $('#mode-badge').textContent = config.mode;
   $('#mode-badge').className = config.mode;
-  $('#btn-settings').addEventListener('click', () => window.sysmon.openSettings());
+  $('#btn-settings').addEventListener('click', () => window.pulsus.openSettings());
   $('#btn-close').addEventListener('click', () => window.close());
   // Badge ⬆ : une mise à jour est disponible → ouvre la page GitHub
   $('#btn-update').addEventListener('click', async () => {
-    const u = await window.sysmon.getUpdate();
-    if (u && u.url) window.sysmon.openUpdate(u.url);
+    const u = await window.pulsus.getUpdate();
+    if (u && u.url) window.pulsus.openUpdate(u.url);
   });
   const refreshUpdateBadge = async () => {
-    const u = await window.sysmon.getUpdate();
+    const u = await window.pulsus.getUpdate();
     $('#btn-update').style.display = u && u.available ? 'inline-block' : 'none';
   };
   refreshUpdateBadge();
   setInterval(refreshUpdateBadge, 30 * 60 * 1000);
   $('#btn-charts').addEventListener('click', async () => {
-    await window.sysmon.setConfig({ chartMode: config.chartMode === 'history' ? 'instant' : 'history' });
+    await window.pulsus.setConfig({ chartMode: config.chartMode === 'history' ? 'instant' : 'history' });
     refreshHistory();
   });
-  window.sysmon.onSnapshot(render);
-  window.sysmon.onSlaves(list => { slavesList = list; render(lastSnap); });
-  window.sysmon.onConfig(cfg => { config = cfg; applyTheme(cfg); render(lastSnap); });
-  window.sysmon.refresh();
+  window.pulsus.onSnapshot(render);
+  window.pulsus.onSlaves(list => { slavesList = list; render(lastSnap); });
+  window.pulsus.onConfig(cfg => { config = cfg; applyTheme(cfg); render(lastSnap); });
+  window.pulsus.refresh();
   // En mode courbes, on recharge l'historique périodiquement
   setInterval(refreshHistory, 5000);
   refreshHistory();
@@ -45,7 +45,7 @@ async function init() {
 
 async function refreshHistory() {
   try {
-    histData = await window.sysmon.getHistory();
+    histData = await window.pulsus.getHistory();
     if (config.chartMode === 'history') render(null);
   } catch { /* main pas encore prêt */ }
 }
@@ -271,7 +271,7 @@ function renderHistory() {
 // Bloc SLAVES (visible uniquement sur le master) : état + résumé de chaque slave
 function slavesSection() {
   if (config.mode !== 'master' || !slavesList.length) return '';
-  const t = window.sysmonI18n ? sysmonI18n.t : k => k;
+  const t = window.pulsusI18n ? pulsusI18n.t : k => k;
   const rows = slavesList.map(s => {
     const dot = s.connected ? 'on' : '';
     const vals = [];

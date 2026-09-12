@@ -1,8 +1,8 @@
 {
-  "name": "sysmon",
-  "productName": "SysMon",
-  "version": "2026.08.045",
-  "description": "SysMon — cross-platform system monitoring widget (Windows/macOS/Linux) with master/slave mode and web dashboard",
+  "name": "pulsus",
+  "productName": "Pulsus",
+  "version": "2026.09.001",
+  "description": "Pulsus — cross-platform system monitoring widget (Windows/macOS/Linux) with master/slave mode and web dashboard",
   "main": "src/main/index.js",
   "author": "LostInTheBugs",
   "license": "MIT",
@@ -17,8 +17,8 @@
     "dist:mac": "electron-builder --mac"
   },
   "build": {
-    "appId": "com.lostinthebugs.sysmon",
-    "productName": "SysMon",
+    "appId": "com.lostinthebugs.pulsus",
+    "productName": "Pulsus",
     "directories": {
       "buildResources": "build",
       "output": "dist"

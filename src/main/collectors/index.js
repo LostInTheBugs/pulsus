@@ -17,7 +17,7 @@ const gpu = require('./gpu');
 const llm = require('./llm');
 const vms = require('./vms');
 
-const DEBUG_LOG = path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'sysmon', 'sysmon-debug.log');
+const DEBUG_LOG = path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'pulsus', 'pulsus-debug.log');
 function dlog(...args) {
   try {
     fs.mkdirSync(path.dirname(DEBUG_LOG), { recursive: true });

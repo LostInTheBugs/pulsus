@@ -32,7 +32,7 @@ check('padding: 2026.8.44 == 2026.08.044', !updater.isNewerThan('2026.08.044', '
 check('padding: 2026.08.044 < 2026.8.45', !updater.isNewerThan('2026.8.45', '2026.08.044'));
 
 // 2. parse de la réponse GitHub (tableau + objet) — compat parseRelease
-const relArr = updater.parseRelease(JSON.stringify([{ tag_name: '2026.08.033', html_url: 'https://github.com/LostInTheBugs/sysmon/releases/tag/2026.08.033', body: 'Notes de release', prerelease: true }]));
+const relArr = updater.parseRelease(JSON.stringify([{ tag_name: '2026.08.033', html_url: 'https://github.com/LostInTheBugs/pulsus/releases/tag/2026.08.033', body: 'Notes de release', prerelease: true }]));
 check('parse array', !!relArr && relArr.latest === '2026.08.033' && relArr.url.includes('2026.08.033') && relArr.prerelease === true);
 const relObj = updater.parseRelease(JSON.stringify({ tag_name: '2026.08.031', html_url: 'https://x', body: '' }));
 check('parse object', !!relObj && relObj.latest === '2026.08.031');
@@ -42,7 +42,7 @@ check('parse empty array', updater.parseRelease('[]') === null);
 // 3. agrégation de plusieurs releases : notes COMPLÈTES (plus de slice 400)
 const longBody = 'x'.repeat(600);
 const many = JSON.stringify([
-  { tag_name: '2026.08.033', html_url: 'https://r/033', body: longBody, assets: [{ name: 'SysMon-2026.8.33.AppImage', browser_download_url: 'https://d/033.AppImage' }] },
+  { tag_name: '2026.08.033', html_url: 'https://r/033', body: longBody, assets: [{ name: 'Pulsus-2026.8.33.AppImage', browser_download_url: 'https://d/033.AppImage' }] },
   { tag_name: '2026.08.032', html_url: 'https://r/032', body: 'Notes 032', assets: [] },
   { tag_name: '2026.08.030', html_url: 'https://r/030', body: 'Notes 030', assets: [] }
 ]);

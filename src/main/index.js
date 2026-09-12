@@ -1,5 +1,5 @@
 'use strict';
-// SysMon — process principal Electron.
+// Pulsus — process principal Electron.
 // Fenêtre widget (frameless, transparent, always-on-top), tray,
 // collecteurs système, mode master/slave, IPC.
 
@@ -34,13 +34,35 @@ const PORTABLE_MODE = fs.existsSync(path.join(path.dirname(process.execPath), 'p
 if (PORTABLE_MODE) {
   app.setPath('userData', path.dirname(process.execPath));
 } else {
-  app.setPath('userData', path.join(app.getPath('appData'), 'sysmon'));
+  // Migration one-shot depuis l'ancien dossier « sysmon » (renommage 2026.09.001) :
+  // config.json, slaves.json, history.json et les logs y sont conservés.
+  const appDataDir = app.getPath('appData');
+  const userDataDir = path.join(appDataDir, 'pulsus');
+  const legacyDir = path.join(appDataDir, 'sysmon');
+  const hasState = d => fs.existsSync(path.join(d, 'config.json'));
+  if (!fs.existsSync(userDataDir) && fs.existsSync(legacyDir)) {
+    // cas nominal : le dossier cible n'existe pas → renommé (copie en repli)
+    try {
+      fs.renameSync(legacyDir, userDataDir);
+    } catch {
+      try { fs.cpSync(legacyDir, userDataDir, { recursive: true }); } catch { /* repart sur une config neuve */ }
+    }
+  } else if (!hasState(userDataDir) && hasState(legacyDir)) {
+    // le dossier « pulsus » existait déjà (ex. simple log) → récupérer l'état de l'ancien
+    try {
+      for (const f of ['config.json', 'slaves.json', 'history.json']) {
+        const src = path.join(legacyDir, f);
+        if (fs.existsSync(src)) fs.copyFileSync(src, path.join(userDataDir, f));
+      }
+    } catch { /* repart sur une config neuve */ }
+  }
+  app.setPath('userData', userDataDir);
 }
 // Identité Windows : icône correcte dans la barre des tâches (pas de carré vide)
-app.setAppUserModelId('com.lostinthebugs.sysmon');
+app.setAppUserModelId('com.lostinthebugs.pulsus');
 
 // --- verrou d'instance unique ------------------------------------------------
-// Une seule instance de SysMon en même temps : deux instances se disputeraient
+// Une seule instance de Pulsus en même temps : deux instances se disputeraient
 // le port 8597, l'icône du tray et config.json (cache mémoire divergent du
 // disque). La seconde instance quitte et réveille la première (widget).
 // Les modes debug (--screenshot=) doivent pouvoir s'exécuter même si l'appli
@@ -93,7 +115,7 @@ function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.focus(); return; }
   settingsWin = new BrowserWindow({
     width: 520, height: 640,
-    title: 'SysMon — Settings',
+    title: 'Pulsus — Settings',
     frame: false,          // pas de barre de titre OS (blanche) — en-tête sombre comme le widget
     resizable: false,
     autoHideMenuBar: true, // pas de menu en haut de la fenêtre paramètres
@@ -121,7 +143,7 @@ function createTray() {
     img = nativeImage.createFromDataURL('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'));
   }
   tray = new Tray(img);
-  tray.setToolTip('SysMon ' + pkg.version);
+  tray.setToolTip('Pulsus ' + pkg.version);
   rebuildTrayMenu();
 }
 
@@ -298,7 +320,7 @@ function updateTrayBar(snap) {
     const svg = style === 'num' ? barTextSvg(metrics, sample) : barSparkSvg(metrics, sample, histHost, style === 'both');
     if (svg) renderBarImage(svg);
   }
-  const h = snap && snap.host ? snap.host.hostname : 'SysMon';
+  const h = snap && snap.host ? snap.host.hostname : 'Pulsus';
   const s = sample || history.sampleFrom(snap);
   const parts = [];
   if (s) {
@@ -309,14 +331,14 @@ function updateTrayBar(snap) {
     if (s.temp != null) parts.push(s.temp + '°C');
     if (s.batt != null) parts.push('Batt ' + s.batt + '%');
   }
-  tray.setToolTip('SysMon ' + pkg.version + ' · ' + h + (parts.length ? '\n' + parts.join(' · ') : ''));
+  tray.setToolTip('Pulsus ' + pkg.version + ' · ' + h + (parts.length ? '\n' + parts.join(' · ') : ''));
 }
 
 function rebuildTrayMenu() {
   if (!tray) return;
   const cfg = config.load();
   const menu = Menu.buildFromTemplate([
-    { label: 'SysMon ' + pkg.version, enabled: false },
+    { label: 'Pulsus ' + pkg.version, enabled: false },
     { type: 'separator' },
     { label: 'Show widget', click: () => { if (widgetWin) widgetWin.show(); } },
     { label: 'Settings…', click: openSettings },
@@ -337,10 +359,10 @@ function applyAutoStart(cfg) {
   try {
     if (process.platform === 'linux') {
       const dir = path.join(os.homedir(), '.config', 'autostart');
-      const file = path.join(dir, 'sysmon.desktop');
+      const file = path.join(dir, 'pulsus.desktop');
       if (on) {
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=SysMon\nExec="${process.execPath}" --no-sandbox\nX-GNOME-Autostart-enabled=true\nComment=SysMon system monitor\n`);
+        fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Pulsus\nExec="${process.execPath}" --no-sandbox\nX-GNOME-Autostart-enabled=true\nComment=Pulsus system monitor\n`);
         logger.info('main', 'autostart enabled', file);
       } else if (fs.existsSync(file)) {
         fs.unlinkSync(file);
@@ -382,7 +404,7 @@ function onUpdateAvailable(result) {
   downloadUpdate(result);
   try {
     new Notification({
-      title: 'SysMon — mise à jour ' + (result.latest || ''),
+      title: 'Pulsus — mise à jour ' + (result.latest || ''),
       body: 'Téléchargement de la nouvelle version démarré (dossier Téléchargements).'
     }).show();
   } catch { /* notification indisponible (Linux sans daemon) */ }
@@ -395,7 +417,7 @@ function openDiffWindow(releases) {
   if (diffWin && !diffWin.isDestroyed()) { diffWin.focus(); return; }
   diffWin = new BrowserWindow({
     width: 580, height: 660,
-    title: 'SysMon — Update details',
+    title: 'Pulsus — Update details',
     frame: false,
     resizable: false,
     autoHideMenuBar: true,
@@ -478,7 +500,7 @@ ipcMain.handle('config:set', (_e, patch) => {
   if (!(next.barMode || {}).enabled && tray) {
     tray.setImage(nativeImage.createFromPath(APP_ICON));
     tray.setTitle(''); // Windows : efface le texte natif du mode barre
-    tray.setToolTip('SysMon ' + pkg.version);
+    tray.setToolTip('Pulsus ' + pkg.version);
   } else {
     updateTrayBar(latestSnapshot);
   }
@@ -532,7 +554,7 @@ ipcMain.handle('update:diff', () => {
 
 // ---------------------------------------------------------------- lifecycle --
 app.whenReady().then(() => {
-  console.log('[sysmon] whenReady, config mode =', config.load().mode);
+  console.log('[pulsus] whenReady, config mode =', config.load().mode);
   // Garde-fou de navigation (T14) : aucune fenêtre ne doit ouvrir de popup ni
   // naviguer hors de ses pages locales. Les liens externes passent par
   // shell.openExternal (hors navigation). La barCanvas charge une data: URL —

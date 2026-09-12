@@ -1,5 +1,5 @@
 'use strict';
-// Logger central SysMon : buffer en mémoire (ring) + fichier sysmon-debug.log.
+// Logger central Pulsus : buffer en mémoire (ring) + fichier pulsus-debug.log.
 // - Niveau configurable (config.logLevel : debug < info < warn < error) —
 //   appliqué au buffer ET à l'écriture fichier
 // - Chaque entrée a un id croissant (permet les envois incrémentaux slave → master)
@@ -27,10 +27,10 @@ let writing = false;   // un appendFile est en cours (protection réentrance)
 let dirty = false;     // des lignes attendent pendant l'écriture en cours
 
 function logPath() {
-  return path.join(path.dirname(config.configPath()), 'sysmon-debug.log');
+  return path.join(path.dirname(config.configPath()), 'pulsus-debug.log');
 }
 
-// Rotation : sysmon-debug.log → .1, .1 → .2 (2 archives conservées).
+// Rotation : pulsus-debug.log → .1, .1 → .2 (2 archives conservées).
 // Le compteur compte les LIGNES journalisées (un vidage peut en contenir
 // plusieurs depuis l'écriture par file — le seuil 50 = 50 lignes, pas 50
 // vidages) ; il évite un statSync à chaque entrée.

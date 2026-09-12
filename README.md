@@ -1,6 +1,10 @@
-# SysMon
+# Pulsus
 
-SysMon is a cross-platform system monitoring widget for **Windows**, **macOS** and **Linux**. It displays live hardware and system information in a compact, always-on-top widget, and can operate in **master/slave mode** to monitor multiple machines on your network from a single dashboard (local app or web browser).
+![Pulsus](build/pulsus-lockup.png)
+
+Pulsus is a cross-platform system monitoring widget for **Windows**, **macOS** and **Linux**. It displays live hardware and system information in a compact, always-on-top widget, and can operate in **master/slave mode** to monitor multiple machines on your network from a single dashboard (local app or web browser).
+
+Downloads and release notes: [GitHub releases](https://github.com/LostInTheBugs/pulsus/releases).
 
 ## Features
 
@@ -30,6 +34,14 @@ SysMon is a cross-platform system monitoring widget for **Windows**, **macOS** a
 | Windows  | ✅ Installer (NSIS) + portable exe |
 | macOS    | ✅ DMG (arm64, Apple Silicon) — unsigned build: right-click → Open on first launch |
 | Linux    | ✅ AppImage + deb |
+
+## Upgrading from SysMon
+
+Pulsus is the new name of SysMon (release 2026.09.001). Settings, approved
+slaves, history and logs migrate automatically (`sysmon` → `pulsus`
+user-data folder on first launch). Installs older than 2026.09.001 still
+check the old repository name and will not detect this release
+automatically — install it manually once.
 
 ## Security
 
@@ -61,8 +73,8 @@ Since 2026.08.045, the master web dashboard, REST API and WebSocket are
 
 1. On Windows, allow the ports **8597 (TCP)** and **8598 (UDP)** inbound on the master machine (Windows Firewall usually blocks them for unsigned apps):
    ```
-   netsh advfirewall firewall add rule name="SysMon master" dir=in action=allow protocol=TCP localport=8597
-   netsh advfirewall firewall add rule name="SysMon discovery" dir=in action=allow protocol=UDP localport=8598
+   netsh advfirewall firewall add rule name="Pulsus master" dir=in action=allow protocol=TCP localport=8597
+   netsh advfirewall firewall add rule name="Pulsus discovery" dir=in action=allow protocol=UDP localport=8598
    ```
 2. Or set the master's IP directly in the slave's settings (Slave mode → Master IP) — this bypasses broadcast discovery entirely.
 3. The slave retries discovery every 10 s, so no restart is needed once the master is reachable.
@@ -99,7 +111,7 @@ All settings are also editable in the app (Settings window) and persisted in the
 ## Project structure
 
 ```
-sysmon/
+pulsus/
 ├── src/
 │   ├── main/           # Main process: widget window, tray, master/slave
 │   │   ├── collectors/ # System info modules (CPU, mem, disks, battery,

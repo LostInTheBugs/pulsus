@@ -1,4 +1,4 @@
-/* SysMon — Paramètres */
+/* Pulsus — Paramètres */
 :root {
   --bg: #12161c; --panel: #1a1f27; --panel2: #151a21; --border: #2a313c;
   --text: #dbe4ee; --dim: #7f8ea3; --accent: #4fc3f7;
@@ -30,7 +30,8 @@ header {
   -webkit-app-region: drag; /* fenêtre sans bordure → l'en-tête sert à déplacer */
   user-select: none;
 }
-header h1 { font-size: 13px; letter-spacing: 3px; color: var(--accent); font-weight: 700; }
+header h1 { font-size: 13px; letter-spacing: 3px; color: var(--accent); font-weight: 700; display: flex; align-items: center; }
+header h1 img.brand { height: 18px; width: auto; margin-right: 7px; pointer-events: none; -webkit-user-drag: none; }
 header .sub { color: var(--dim); font-size: 11px; flex: 1; }
 #win-close {
   -webkit-app-region: no-drag;

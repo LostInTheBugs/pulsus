@@ -26,7 +26,7 @@ function dlog(...args) { logger.debug('master', ...args); }
 // sur toutes les routes /api/* et sur le WebSocket :
 //   - en-tête Authorization: Bearer <jeton>
 //   - paramètre ?token= (dashboard ouvert depuis le tray, WebSocket)
-//   - cookie HttpOnly sysmon_token (posé après validation du ?token — sert
+//   - cookie HttpOnly pulsus_token (posé après validation du ?token — sert
 //     uniquement à servir la page statique et les GET /api/*)
 // Comparaison à temps constant (timingSafeEqual) pour ne pas fuir le jeton.
 
@@ -46,12 +46,12 @@ function extractToken(req, url) {
   // 2. paramètre de requête ?token=
   const q = url.searchParams.get('token');
   if (q) return q;
-  // 3. cookie sysmon_token
+  // 3. cookie pulsus_token
   const cookie = req.headers.cookie || '';
   for (const part of cookie.split(';')) {
     const eq = part.indexOf('=');
     if (eq < 0) continue;
-    if (part.slice(0, eq).trim() === 'sysmon_token') return part.slice(eq + 1).trim();
+    if (part.slice(0, eq).trim() === 'pulsus_token') return part.slice(eq + 1).trim();
   }
   return null;
 }
@@ -99,7 +99,7 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff'
 };
 const UNAUTHORIZED_HTML = `<!DOCTYPE html>
-<html lang="fr"><head><meta charset="UTF-8"><title>SysMon — Accès refusé</title>
+<html lang="fr"><head><meta charset="UTF-8"><title>Pulsus — Accès refusé</title>
 <style>body{background:#0a0e14;color:#cfd8dc;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
 .card{max-width:460px;padding:32px;background:#16181d;border:1px solid #23272f;border-radius:10px}
 h1{font-size:18px;color:#fff;margin:0 0 12px}p{line-height:1.5;color:#8b97a5;margin:0 0 8px}code{background:#0a0e14;padding:2px 6px;border-radius:4px}</style></head>
@@ -370,7 +370,7 @@ function start({ getSnapshot: gs, onChange }) {
     // dans la barre d'adresse. Les sous-requêtes (css/js/api) passent ensuite
     // par le cookie.
     if (url.pathname === '/' && url.searchParams.get('token') && tokenMatches(url.searchParams.get('token'), authToken)) {
-      res.writeHead(302, { Location: '/', 'Set-Cookie': `sysmon_token=${authToken}; HttpOnly; SameSite=Strict; Path=/` });
+      res.writeHead(302, { Location: '/', 'Set-Cookie': `pulsus_token=${authToken}; HttpOnly; SameSite=Strict; Path=/` });
       res.end();
       return;
     }
@@ -387,11 +387,11 @@ function start({ getSnapshot: gs, onChange }) {
       res.writeHead(404); res.end('Not found'); return;
     }
     const ext = path.extname(full);
-    const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript' };
+    const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.png': 'image/png', '.ico': 'image/x-icon', '.svg': 'image/svg+xml' };
     // Le dashboard connaît le jeton (WS + appels API) : injecté dans un <meta>
     // (pas de script inline — CSP script-src 'self').
     if (ext === '.html') {
-      const html = fs.readFileSync(full, 'utf8').replace('<head>', `<head><meta name="sysmon-token" content="${authToken}">`);
+      const html = fs.readFileSync(full, 'utf8').replace('<head>', `<head><meta name="pulsus-token" content="${authToken}">`);
       res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', ...SECURITY_HEADERS });
       res.end(html);
       return;
@@ -472,16 +472,20 @@ function start({ getSnapshot: gs, onChange }) {
     if (cfg.syncMode !== 'push') pullTimer = setInterval(pullLoop, cfg.pushIntervalMs);
   });
 
-  // --- Découverte UDP : répond aux broadcasts SYSMON_DISCOVER des slaves ---
+  // --- Découverte UDP : répond aux broadcasts PULSUS_DISCOVER des slaves ---
   udpSock = dgram.createSocket('udp4');
   udpSock.on('message', (msg, rinfo) => {
     try {
       const req = JSON.parse(msg.toString());
-      if (req.type === 'SYSMON_DISCOVER') {
-        dlog('SYSMON_DISCOVER from', rinfo.address + ':' + rinfo.port, '(' + (req.name || '?') + ')');
+      // Compat transition : les esclaves < 2026.09.001 diffusent encore SYSMON_DISCOVER
+      if (req.type === 'PULSUS_DISCOVER' || req.type === 'SYSMON_DISCOVER') {
+        dlog('PULSUS_DISCOVER from', rinfo.address + ':' + rinfo.port, '(' + (req.name || '?') + ')');
         // La réponse ne contient JAMAIS le jeton — service de découverte uniquement
-        const reply = JSON.stringify({ type: 'SYSMON_MASTER', name: os.hostname(), port: cfg.port });
+        const reply = JSON.stringify({ type: 'PULSUS_MASTER', name: os.hostname(), port: cfg.port });
         udpSock.send(reply, 0, reply.length, rinfo.port, rinfo.address);
+        // Compat transition : les esclaves < 2026.09.001 n'écoutent que SYSMON_MASTER
+        const legacy = JSON.stringify({ type: 'SYSMON_MASTER', name: os.hostname(), port: cfg.port });
+        udpSock.send(legacy, 0, legacy.length, rinfo.port, rinfo.address);
         logger.info('master', 'discovery reply sent to', rinfo.address + ':' + rinfo.port, '(' + (req.name || '?') + ')');
       }
     } catch { /* ignore */ }

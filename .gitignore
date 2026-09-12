@@ -1,7 +1,13 @@
 node_modules/
 dist/
 out/
-build/
+build/*
+!build/icon.png
+!build/icon.ico
+!build/icon-512.png
+!build/icon.svg
+!build/pulsus-lockup.png
+!build/pulsus-icon.png
 *.log
 .DS_Store
 Thumbs.db

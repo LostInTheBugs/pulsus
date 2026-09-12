@@ -1,5 +1,5 @@
 'use strict';
-// SysMon — détection et mise à jour depuis GitHub (LostInTheBugs/sysmon).
+// Pulsus — détection et mise à jour depuis GitHub (LostInTheBugs/pulsus).
 // - Vérification périodique configurable (updateIntervalSec, minimum 900 s),
 //   premier contrôle décalé d'un jitter aléatoire 0-60 s (pas de synchro au
 //   démarrage, ne bloque jamais le démarrage).
@@ -17,7 +17,7 @@ const MIN_INTERVAL_SEC = 900;         // borne basse (15 min)
 const DEFAULT_INTERVAL_SEC = 3600;    // 1 h
 const JITTER_MAX_MS = 60 * 1000;      // premier contrôle : 0-60 s
 const GITHUB_OWNER = 'LostInTheBugs';
-const GITHUB_REPO = 'sysmon';
+const GITHUB_REPO = 'pulsus';
 
 let lastCheck = null;
 let timer = null;
@@ -83,7 +83,7 @@ function collectNewer(current, releases) {
 function fetchLatest() {
   return new Promise(resolve => {
     const headers = {
-      'User-Agent': `SysMon/${app.getVersion()}`,
+      'User-Agent': `Pulsus/${app.getVersion()}`,
       Accept: 'application/vnd.github+json'
     };
     if (etag) headers['If-None-Match'] = etag;

@@ -78,6 +78,13 @@ html, body {
   color: var(--accent);
   font-size: 11px;
 }
+#brand {
+  height: 16px;
+  width: auto;
+  display: block;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
 #hostname {
   color: var(--dim);
   font-size: 11px;
