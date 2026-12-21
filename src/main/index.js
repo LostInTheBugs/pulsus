@@ -311,7 +311,12 @@ function updateTrayBar(snap) {
   const bar = cfg.barMode || {};
   if (!bar.enabled) return;
   const histHost = snap && snap.host && snap.host.hostname ? snap.host.hostname : 'local';
-  const sample = history.last(histHost) || history.last('local') || history.sampleFrom(snap);
+  // Historique désactivé → record() n'écrit plus rien : history.last() servirait
+  // un échantillon FIGÉ à la date de désactivation (audit 2026.12 P2). Les
+  // valeurs instantanées de la barre viennent alors de la dernière collecte.
+  const sample = cfg.historyEnabled
+    ? (history.last(histHost) || history.last('local') || history.sampleFrom(snap || { modules: {} }))
+    : history.sampleFrom(snap || { modules: {} });
   const metrics = (Array.isArray(bar.metrics) && bar.metrics.length ? bar.metrics : ['cpu'])
     .filter(m => ['cpu', 'mem', 'gpu', 'temp', 'net'].includes(m));
   const style = ['num', 'graph', 'both'].includes(bar.style) ? bar.style : 'num';
@@ -454,7 +459,12 @@ function openDiffWindow(releases) {
 }
 
 // ------------------------------------------------------------ IPC handlers --
-function applyMode(cfg) {
+// (Re)démarre UNIQUEMENT les communications (serveur master / client esclave).
+// Extrait d'applyMode : config:set ne redémarre master/slave que si un réglage
+// qui les concerne change (voir COMM_KEYS) — audit 2026.12 P2 : avant, tout
+// config:set (thème, accent, niveau de logs…) coupait et relançait les
+// communications, perdant connexions esclaves et snapshots en vol.
+function applyComm(cfg) {
   masterServer.stop();
   slaveClient.stop();
   try {
@@ -478,10 +488,24 @@ function applyMode(cfg) {
       slaveClient.start(() => latestSnapshot);
     }
   } catch (e) {
-    logger.error('main', 'applyMode error:', e);
+    logger.error('main', 'applyComm error:', e);
   }
+}
+
+function applyMode(cfg) {
+  applyComm(cfg);
   collectors.setEnabled(cfg.modules);
   rebuildTrayMenu();
+}
+
+// Clés capturées au démarrage de masterServer.start()/slaveClient.start()
+// (mode, ports, adresse d'écoute, IP/jeton du master, cadence push, syncMode).
+// Un config:set qui ne touche que d'autres clés (thème, logs, historique…)
+// n'a pas besoin de redémarrer les communications. autoApproveSlaves est lu
+// en direct à chaque connexion esclave — exclusion volontaire.
+const COMM_KEYS = ['mode', 'port', 'bindAddress', 'discoveryPort', 'masterIp', 'masterToken', 'pushIntervalMs', 'syncMode'];
+function commChanged(prev, next) {
+  return COMM_KEYS.some(k => prev[k] !== next[k]);
 }
 
 // Config poussée par le maître au slave (modules, cadence, logLevel, syncMode).
@@ -536,8 +560,14 @@ function sanitizeConfigPatch(patch) {
 }
 
 ipcMain.handle('config:set', (_e, patch) => {
+  const prev = config.load();
   const next = config.set(sanitizeConfigPatch(patch));
-  applyMode(next);
+  // Communications redémarrées uniquement si un réglage qui les concerne
+  // change (COMM_KEYS) — un changement de thème/accent/logs ne coupe plus
+  // master/slave (audit 2026.12 P2). Les effets hors comm restent systématiques.
+  if (commChanged(prev, next)) applyComm(next);
+  collectors.setEnabled(next.modules);
+  rebuildTrayMenu();
   applyAutoStart(next);
   updater.start(next, onUpdateAvailable); // toggle checkUpdates → relance/arrête le timer
   // Restaurer l'icône radar si le mode barre est désactivé

@@ -2,10 +2,9 @@
 // Agrégateur de collecteurs — chaque module a sa propre cadence de
 // rafraîchissement, le snapshot fusionné est émis via un callback.
 
-const fs = require('fs');
-const path = require('path');
 const os = require('os');
 const si = require('systeminformation');
+const logger = require('../logger');
 const cpu = require('./cpu');
 const memory = require('./memory');
 const disks = require('./disks');
@@ -17,13 +16,10 @@ const gpu = require('./gpu');
 const llm = require('./llm');
 const vms = require('./vms');
 
-const DEBUG_LOG = path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'pulsus', 'pulsus-debug.log');
-function dlog(...args) {
-  try {
-    fs.mkdirSync(path.dirname(DEBUG_LOG), { recursive: true });
-    fs.appendFileSync(DEBUG_LOG, `[${new Date().toISOString()}] ${args.join(' ')}\n`);
-  } catch { /* ignore */ }
-}
+// Traces : logger central uniquement (async, filtré par logLevel, fichier
+// unique userData, relayé au master en mode esclave). L'ancien dlog écrivait
+// en SYNCHRONE (~9 appendFileSync/s bloquants) dans un chemin figé hors
+// userData et ignorait le niveau de log — audit 2026.12 P2.
 
 const FAST_MS = 2000;   // cpu, memory, network, gpu
 const MEDIUM_MS = 10000; // disks, battery, sensors
@@ -79,38 +75,43 @@ async function tick() {
       const res = await withTimeout(m.collector.collect(), MODULE_TIMEOUT_MS);
       if (mySeq !== m.seq) return; // réponse périmée (une exécution plus récente a démarré) : écartée
       m.data = (res && res.ok) ? { at: startedAt, ...res } : { at: startedAt, ok: false, error: res ? res.error : 'unknown' };
-      dlog('module', m.collector.name, '→', m.data.ok ? 'OK' : 'ERR ' + m.data.error);
+      logger.debug('collectors', 'module', m.collector.name, '→', m.data.ok ? 'OK' : 'ERR ' + m.data.error);
     } catch (e) {
       if (mySeq !== m.seq) return;
       m.data = { at: startedAt, ok: false, error: String(e.message || e) };
-      dlog('module', m.collector.name, '→ TIMEOUT/ERR', String(e.message || e));
+      logger.debug('collectors', 'module', m.collector.name, '→ TIMEOUT/ERR', String(e.message || e));
     } finally {
       m.busy = false;
     }
   }));
-  dlog('tick: all modules settled');
-  const os = await withTimeout(staticInfo(), 5000).catch(() => ({}));
+  logger.debug('collectors', 'tick: all modules settled');
+  // `info` et non `os` : le require('os') du module doit rester visible ici.
+  const info = await withTimeout(staticInfo(), 5000).catch(() => ({}));
   const snapshot = {
     timestamp: Date.now(),
     host: {
-      hostname: os.hostname || require('os').hostname(),
-      platform: os.platform || process.platform,
-      distro: os.distro || null,
-      release: os.release || null,
-      arch: os.arch || process.arch,
-      kernel: os.kernel || null,
-      uptime: Math.floor(process.uptime())
+      hostname: info.hostname || os.hostname(),
+      platform: info.platform || process.platform,
+      distro: info.distro || null,
+      release: info.release || null,
+      arch: info.arch || process.arch,
+      kernel: info.kernel || null,
+      // Uptime de la MACHINE (os.uptime), pas du process Electron :
+      // process.uptime() repartait de zéro à chaque relancement de l'app —
+      // le widget affichait « up 0h00 » alors que la machine tournait depuis
+      // des jours (audit 2026.12 P2).
+      uptime: Math.floor(os.uptime())
     },
     modules: {}
   };
   for (const [name, m] of Object.entries(MODULES)) snapshot.modules[name] = m.data;
-  dlog('tick: snapshot built, onSnapshot set =', !!onSnapshot);
+  logger.debug('collectors', 'tick: snapshot built, onSnapshot set =', !!onSnapshot);
   if (onSnapshot) onSnapshot(snapshot);
   return snapshot;
 }
 
 function start(cb, enabledModules) {
-  dlog('collectors.start called');
+  logger.debug('collectors', 'start called');
   onSnapshot = cb;
   enabled = enabledModules;
   tick();
