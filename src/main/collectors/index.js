@@ -30,16 +30,16 @@ const MEDIUM_MS = 10000; // disks, battery, sensors
 const SLOW_MS = 60000;  // connectivity, llm
 
 const MODULES = {
-  cpu: { collector: cpu, interval: FAST_MS, last: 0, data: null },
-  memory: { collector: memory, interval: FAST_MS, last: 0, data: null },
-  network: { collector: network, interval: FAST_MS, last: 0, data: null },
-  gpu: { collector: gpu, interval: FAST_MS, last: 0, data: null },
-  disks: { collector: disks, interval: MEDIUM_MS, last: 0, data: null },
-  battery: { collector: battery, interval: MEDIUM_MS, last: 0, data: null },
-  sensors: { collector: sensors, interval: MEDIUM_MS, last: 0, data: null },
-  connectivity: { collector: connectivity, interval: SLOW_MS, last: 0, data: null },
-  llm: { collector: llm, interval: SLOW_MS, last: 0, data: null },
-  vms: { collector: vms, interval: MEDIUM_MS, last: 0, data: null }
+  cpu: { collector: cpu, interval: FAST_MS, last: 0, data: null, busy: false, seq: 0 },
+  memory: { collector: memory, interval: FAST_MS, last: 0, data: null, busy: false, seq: 0 },
+  network: { collector: network, interval: FAST_MS, last: 0, data: null, busy: false, seq: 0 },
+  gpu: { collector: gpu, interval: FAST_MS, last: 0, data: null, busy: false, seq: 0 },
+  disks: { collector: disks, interval: MEDIUM_MS, last: 0, data: null, busy: false, seq: 0 },
+  battery: { collector: battery, interval: MEDIUM_MS, last: 0, data: null, busy: false, seq: 0 },
+  sensors: { collector: sensors, interval: MEDIUM_MS, last: 0, data: null, busy: false, seq: 0 },
+  connectivity: { collector: connectivity, interval: SLOW_MS, last: 0, data: null, busy: false, seq: 0 },
+  llm: { collector: llm, interval: SLOW_MS, last: 0, data: null, busy: false, seq: 0 },
+  vms: { collector: vms, interval: MEDIUM_MS, last: 0, data: null, busy: false, seq: 0 }
 };
 
 let osInfo = null;
@@ -66,15 +66,26 @@ async function tick() {
   const now = Date.now();
   await Promise.allSettled(Object.values(MODULES).map(async m => {
     if (!enabled[m.collector.name]) { m.data = null; return; }
+    // Jamais deux exécutions simultanées d'un même collecteur : le tick tourne
+    // chaque seconde alors qu'un collecteur peut mettre jusqu'à 8 s — sans cette
+    // garde, la réponse lente (ancienne) écrasait la réponse rapide (récente).
+    if (m.busy) return;
     if (now - m.last < m.interval) return;
     m.last = now;
+    m.busy = true;
+    const mySeq = ++m.seq; // seule l'exécution la plus récente peut écrire son résultat
+    const startedAt = Date.now(); // horodatage individuel de la mesure
     try {
       const res = await withTimeout(m.collector.collect(), MODULE_TIMEOUT_MS);
-      m.data = (res && res.ok) ? res : { ok: false, error: res ? res.error : 'unknown' };
+      if (mySeq !== m.seq) return; // réponse périmée (une exécution plus récente a démarré) : écartée
+      m.data = (res && res.ok) ? { at: startedAt, ...res } : { at: startedAt, ok: false, error: res ? res.error : 'unknown' };
       dlog('module', m.collector.name, '→', m.data.ok ? 'OK' : 'ERR ' + m.data.error);
     } catch (e) {
-      m.data = { ok: false, error: String(e.message || e) };
+      if (mySeq !== m.seq) return;
+      m.data = { at: startedAt, ok: false, error: String(e.message || e) };
       dlog('module', m.collector.name, '→ TIMEOUT/ERR', String(e.message || e));
+    } finally {
+      m.busy = false;
     }
   }));
   dlog('tick: all modules settled');
@@ -113,4 +124,4 @@ function stop() {
 
 function setEnabled(modules) { enabled = modules; }
 
-module.exports = { start, stop, setEnabled, tick };
+module.exports = { start, stop, setEnabled, tick, MODULES };
