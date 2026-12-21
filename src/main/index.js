@@ -658,6 +658,9 @@ app.on('window-all-closed', () => {
 // Vider la file d'écriture du journal avant de quitter (pas de perte de logs).
 // flushSync : le flush() asynchrone n'a aucune garantie d'aboutir avant la
 // sortie du process (le rappel d'appendFile peut ne jamais s'exécuter).
+// L'historique est vidé pour de bon : sinon la sauvegarde périodique (15 s)
+// peut ne jamais avoir eu lieu et les courbes sont perdues au redémarrage.
 app.on('before-quit', () => {
   logger.flushSync();
+  history.flush();
 });

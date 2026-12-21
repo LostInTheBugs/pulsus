@@ -5,7 +5,11 @@
 // - Slave : enregistre ses propres snapshots (widget en mode courbes)
 // - Master : enregistre le sien + ceux reçus des slaves (dashboard)
 // Persisté sur disque (userData/history.json) : chargé au démarrage,
-// sauvegardé avec un debounce de 15 s pour limiter les écritures.
+// sauvegardé périodiquement — une écriture a lieu au plus tard 15 s après
+// le premier échantillon en attente, jamais repoussée par un flux continu
+// (le debounce classique était affamé à 1 échantillon/s) — et explicitement
+// via flush() à la fermeture de l'application. Écriture atomique :
+// history.json.tmp puis rename (pas de fichier tronqué en cas de crash).
 
 const fs = require('fs');
 const path = require('path');
@@ -35,17 +39,26 @@ function load() {
 }
 
 function flush() {
+  const tmp = historyPath() + '.tmp';
   try {
     const out = {};
     for (const [host, buf] of buffers) if (buf.length) out[host] = buf;
-    fs.mkdirSync(path.dirname(historyPath()), { recursive: true });
-    fs.writeFileSync(historyPath(), JSON.stringify(out));
-  } catch { /* non-fatal */ }
+    const dir = path.dirname(historyPath());
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(out));
+    fs.renameSync(tmp, historyPath()); // atomique : l'ancien fichier intact jusqu'au rename
+  } catch {
+    try { fs.unlinkSync(tmp); } catch { /* déjà absent */ } /* non-fatal */
+  }
 }
 
+// Une écriture est planifiée au plus tard SAVE_DEBOUNCE_MS après le premier
+// échantillon en attente — les samples suivants ne la repoussent PAS (sinon
+// un flux continu de collecte la repousse indéfiniment : bug P1 audit 2026.12).
 function scheduleSave() {
-  if (saveTimer) clearTimeout(saveTimer);
+  if (saveTimer) return;
   saveTimer = setTimeout(() => { saveTimer = null; flush(); }, SAVE_DEBOUNCE_MS);
+  if (saveTimer.unref) saveTimer.unref(); // ne retient pas le process ouvert
 }
 
 load();
