@@ -362,7 +362,7 @@ function applyAutoStart(cfg) {
       const file = path.join(dir, 'pulsus.desktop');
       if (on) {
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Pulsus\nExec="${process.execPath}" --no-sandbox\nX-GNOME-Autostart-enabled=true\nComment=Pulsus system monitor\n`);
+        fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Pulsus\nExec="${process.execPath}"\nX-GNOME-Autostart-enabled=true\nComment=Pulsus system monitor\n`);
         logger.info('main', 'autostart enabled', file);
       } else if (fs.existsSync(file)) {
         fs.unlinkSync(file);
@@ -491,8 +491,38 @@ slaveClient.onConfig(clean => {
 });
 
 ipcMain.handle('config:get', () => ({ ...config.load(), portable: PORTABLE_MODE, version: pkg.version }));
+
+// Whitelist des clés fusionnables via l'IPC config:set (audit 2026.12 —
+// durcissement : un renderer compromis ne doit pas pouvoir écrire des clés
+// arbitraires dans la config). Seules les clés de DEFAULTS sont acceptées,
+// hors authToken (piloté uniquement par auth:regenerate). Les sous-objets
+// (modules, barMode, widget) sont filtrés clé par clé contre les DEFAULTS.
+const CONFIG_SET_KEYS = new Set(Object.keys(config.DEFAULTS).filter(k => k !== 'authToken'));
+function sanitizeConfigPatch(patch) {
+  const out = {};
+  if (!patch || typeof patch !== 'object') return out;
+  for (const [k, v] of Object.entries(patch)) {
+    if (!CONFIG_SET_KEYS.has(k)) { logger.warn('config', 'config:set — clé refusée :', k); continue; }
+    if ((k === 'modules' || k === 'barMode' || k === 'widget') && v && typeof v === 'object') {
+      const def = config.DEFAULTS[k];
+      const sub = {};
+      for (const sk of Object.keys(def)) {
+        if (!(sk in v)) continue;
+        if (Array.isArray(def[sk])) sub[sk] = Array.isArray(v[sk]) ? v[sk].filter(x => typeof x === 'string') : def[sk];
+        else if (typeof def[sk] === 'number') sub[sk] = Number.isFinite(+v[sk]) ? +v[sk] : def[sk];
+        else if (typeof def[sk] === 'boolean') sub[sk] = !!v[sk];
+        else sub[sk] = v[sk];
+      }
+      out[k] = sub;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 ipcMain.handle('config:set', (_e, patch) => {
-  const next = config.set(patch);
+  const next = config.set(sanitizeConfigPatch(patch));
   applyMode(next);
   applyAutoStart(next);
   updater.start(next, onUpdateAvailable); // toggle checkUpdates → relance/arrête le timer
@@ -545,7 +575,19 @@ ipcMain.handle('history:get', () => {
 // --- mises à jour ------------------------------------------------------------
 ipcMain.handle('update:check', () => updater.check());
 ipcMain.handle('update:last', () => updater.getLastCheck());
-ipcMain.handle('update:open', (_e, url) => { if (url) shell.openExternal(url); });
+// N'ouvre que des URL HTTPS pointant vers GitHub (les liens de release
+// viennent de l'API GitHub) — un renderer compromis ne doit pas pouvoir
+// faire ouvrir une URL arbitraire dans le navigateur (audit 2026.12).
+ipcMain.handle('update:open', (_e, url) => {
+  if (typeof url !== 'string') return false;
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  const ok = parsed.protocol === 'https:'
+    && (/(^|\.)github\.com$/.test(parsed.hostname) || /(^|\.)githubusercontent\.com$/.test(parsed.hostname));
+  if (!ok) { logger.warn('updater', 'update:open refusé :', url); return false; }
+  shell.openExternal(url);
+  return true;
+});
 ipcMain.handle('update:download', (_e, release) => { if (release) downloadUpdate(release); });
 ipcMain.handle('update:diff', () => {
   const u = updater.getLastCheck();
