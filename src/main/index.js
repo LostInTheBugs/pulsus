@@ -12,6 +12,7 @@ const config = require('./config');
 const logger = require('./logger');
 const history = require('./history');
 const collectors = require('./collectors');
+const { trayBarPlan } = require('./tray-bar');
 const masterServer = require('./master/server');
 const slaveClient = require('./slave/client');
 const updater = require('./updater');
@@ -20,6 +21,10 @@ let widgetWin = null;
 let settingsWin = null;
 let tray = null;
 let latestSnapshot = null;
+// Mode d'affichage courant du tray : 'title' (texte natif macOS), 'png'
+// (icône dynamique) ou null (icône radar par défaut). Évite les setImage /
+// setTitle redondants à chaque tick.
+let barTrayMode = null;
 
 const pkg = require('../../package.json');
 // Le tray Windows exige un vrai .ico (un PNG redimensionné s'affiche en carré vide)
@@ -147,8 +152,9 @@ function createTray() {
   rebuildTrayMenu();
 }
 
-// --- mode "dans la barre" : texte en direct dans le tray (Windows/macOS) -----
-// Icônes dans l'image (macOS/Linux), lettres compactes dans le texte Windows
+// --- mode "dans la barre" : métriques en direct dans le tray -----------------
+// Icônes dans l'image PNG (Windows/Linux/macOS graph), texte natif macOS
+// (seul OS supporté par tray.setTitle()), lettres compactes en secours.
 const BAR_ICONS = { cpu: '🖥️', mem: '🧠', gpu: '🎮', temp: '🌡️', net: '📶' };
 const BAR_LETTERS = { cpu: 'C', mem: 'R', gpu: 'G', temp: 'T', net: '' };
 
@@ -311,14 +317,22 @@ function updateTrayBar(snap) {
   const style = ['num', 'graph', 'both'].includes(bar.style) ? bar.style : 'num';
   const text = barText(metrics, sample);
   if (text == null) return;
-  // Windows : texte natif via tray.setTitle() (affiché à côté de l'icône).
-  // macOS/Linux : image PNG générée par canvas (les SVG data URL sont vides
-  // pour nativeImage sur Windows ET macOS).
-  if (process.platform === 'win32') {
+  // tray.setTitle() est réservé à macOS (@platform darwin) — no-op sous
+  // Windows/Linux. Décision par plateforme via trayBarPlan() :
+  //  - macOS + style « nombres » : texte natif à côté de l'icône ;
+  //  - tout le reste (Windows, Linux, macOS graph/les deux) : icône PNG
+  //    générée dynamiquement par canvas (les SVG data URL sont vides pour
+  //    nativeImage sur Windows ET macOS) + infobulle plus bas.
+  if (trayBarPlan(process.platform, style) === 'title') {
+    if (barTrayMode !== 'title') {
+      if (barTrayMode === 'png') tray.setImage(nativeImage.createFromPath(APP_ICON));
+      barTrayMode = 'title';
+    }
     tray.setTitle(barText(metrics, sample, false).replace('\n', ' '));
   } else {
+    if (barTrayMode === 'title') { tray.setTitle(''); barTrayMode = null; }
     const svg = style === 'num' ? barTextSvg(metrics, sample) : barSparkSvg(metrics, sample, histHost, style === 'both');
-    if (svg) renderBarImage(svg);
+    if (svg) { renderBarImage(svg); barTrayMode = 'png'; }
   }
   const h = snap && snap.host ? snap.host.hostname : 'Pulsus';
   const s = sample || history.sampleFrom(snap);
@@ -529,7 +543,9 @@ ipcMain.handle('config:set', (_e, patch) => {
   // Restaurer l'icône radar si le mode barre est désactivé
   if (!(next.barMode || {}).enabled && tray) {
     tray.setImage(nativeImage.createFromPath(APP_ICON));
-    tray.setTitle(''); // Windows : efface le texte natif du mode barre
+    // texte natif : macOS uniquement (setTitle() est @platform darwin)
+    if (process.platform === 'darwin') tray.setTitle('');
+    barTrayMode = null;
     tray.setToolTip('Pulsus ' + pkg.version);
   } else {
     updateTrayBar(latestSnapshot);
