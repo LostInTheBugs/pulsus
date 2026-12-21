@@ -1,7 +1,7 @@
 {
   "name": "pulsus",
   "productName": "Pulsus",
-  "version": "2026.12.001",
+  "version": "2026.12.002",
   "description": "Pulsus — cross-platform system monitoring widget (Windows/macOS/Linux) with master/slave mode and web dashboard",
   "main": "src/main/index.js",
   "author": "LostInTheBugs",
