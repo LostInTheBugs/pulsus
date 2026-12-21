@@ -2,6 +2,14 @@
 
 All notable changes to Pulsus are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **Actual history duration now matches the configured window** (P1, reproduced): retention was derived from the network push interval (`pushIntervalMs`, 2 s by default) instead of the real collection rate (1 sample/s) — a 30-minute setting kept only 900 points (~15 min effective), and 2 hours was capped at ~1 hour by `MAX_POINTS`. Retention is now purely timestamp-based: anything older than `historyMinutes` is purged, independently of the push interval.
+- **Progressive aggregation of old measurements**: measurements older than 30 minutes are persisted as per-minute averages (flagged `agg: true`) instead of being silently truncated — a 2-hour window now keeps the full curve at ~1/60 of the point count. Absent metrics stay `null` (never invented as 0) and already-aggregated points are never re-aggregated. The in-memory buffer keeps raw samples for the configured window; the `MAX_POINTS` guard is raised to 14400 (~4 h at 1 Hz, above the 120-minute UI maximum).
+- New regression test `scripts/test-history-retention.js`: 30-minute and 2-hour simulated 1 Hz collection must cover the full window (1800/7200 points); the persisted file must contain a ~30-minute raw zone plus contiguous 1-minute buckets, with no invented values. Fails against the pre-fix code (verified).
+
 ## [2026.12.002] — 2026-12-21
 
 ### Fixed

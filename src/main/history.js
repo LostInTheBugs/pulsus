@@ -4,6 +4,12 @@
 //   { ts, cpu, cpuSpeed, mem, gpu, netRx, netTx, temp, batt }
 // - Slave : enregistre ses propres snapshots (widget en mode courbes)
 // - Master : enregistre le sien + ceux reçus des slaves (dashboard)
+// Rétention par HORODATAGE : purge de tout ce qui est plus vieux que
+// historyMinutes (l'ancienne jauge dérivée de pushIntervalMs jetait la
+// moitié des points à 1 Hz de collecte — bug P1 audit 2026.12). Au-delà de
+// RAW_WINDOW_MS (30 min), les mesures anciennes sont AGRÉGÉES en moyennes
+// par minute (champ `agg`) : la rétention longue garde la courbe à ~1/60 du
+// nombre de points au lieu de tronquer l'historique.
 // Persisté sur disque (userData/history.json) : chargé au démarrage,
 // sauvegardé périodiquement — une écriture a lieu au plus tard 15 s après
 // le premier échantillon en attente, jamais repoussée par un flux continu
@@ -15,7 +21,12 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 
-const MAX_POINTS = 3600; // garde-fou absolu (60 min @ 1 s)
+const METRICS = ['cpu', 'cpuSpeed', 'mem', 'gpu', 'netRx', 'netTx', 'temp', 'batt'];
+const MAX_POINTS = 14400;     // garde-fou mémoire (~4 h @ 1 Hz — au-dessus du
+                              // max UI 120 min ; ne mord qu'à une cadence très
+                              // supérieure à 1 Hz)
+const RAW_WINDOW_MS = 30 * 60000; // données brutes sur les 30 dernières minutes
+const AGG_BUCKET_MS = 60000;      // mesures plus anciennes : moyenne par minute
 const SAVE_DEBOUNCE_MS = 15000;
 
 let buffers = new Map(); // host -> [sample]
@@ -41,8 +52,11 @@ function load() {
 function flush() {
   const tmp = historyPath() + '.tmp';
   try {
+    const now = Date.now();
     const out = {};
-    for (const [host, buf] of buffers) if (buf.length) out[host] = buf;
+    // Le disque reçoit la version agrégée (brut récent + moyennes 1 min en
+    // deçà) ; le buffer mémoire garde le brut de la fenêtre configurée.
+    for (const [host, buf] of buffers) if (buf.length) out[host] = aggregateForWrite(buf, now);
     const dir = path.dirname(historyPath());
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(tmp, JSON.stringify(out));
@@ -94,10 +108,49 @@ function sampleFrom(snap) {
   };
 }
 
+// Version AGRÉGÉE pour l'écriture disque : brut sur les RAW_WINDOW_MS
+// dernières minutes, moyennes par minute (champ `agg`) en deçà — les mesures
+// anciennes sont conservées, plus seulement tronquées. Les points déjà
+// agrégés (rechargés d'un fichier précédent) sont recopiés tels quels.
+// Nulls exclus des moyennes : une métrique absente du snapshot ne doit
+// jamais devenir 0.
+function aggregateForWrite(buf, now) {
+  const rawCutoff = now - RAW_WINDOW_MS;
+  const out = [];
+  let i = 0;
+  while (i < buf.length && buf[i].agg) out.push(buf[i++]); // préfixe déjà agrégé
+  let j = i;
+  while (j < buf.length && buf[j].ts < rawCutoff) j++;
+  if (j > i) {
+    const buckets = [];
+    let st = null;
+    for (let k = i; k < j; k++) {
+      const s = buf[k];
+      const b = Math.floor(s.ts / AGG_BUCKET_MS);
+      if (!st || st.b !== b) { st = { b, sums: {}, ns: {} }; buckets.push(st); }
+      for (const key of METRICS) {
+        const v = s[key];
+        if (v != null) {
+          st.sums[key] = (st.sums[key] || 0) + v;
+          st.ns[key] = (st.ns[key] || 0) + 1;
+        }
+      }
+    }
+    for (const x of buckets) {
+      const p = { ts: x.b * AGG_BUCKET_MS, agg: true };
+      for (const key of METRICS) p[key] = x.ns[key] ? x.sums[key] / x.ns[key] : null;
+      out.push(p);
+    }
+  }
+  for (; j < buf.length; j++) out.push(buf[j]); // brut récent
+  return out;
+}
+
 // Enregistre un snapshot dans l'historique de l'hôte donné
 function record(host, snap) {
   try {
     if (!config.load().historyEnabled) return;
+    const now = Date.now();
     const s = sampleFrom(snap);
     let buf = buffers.get(host);
     if (!buf) { buf = []; buffers.set(host, buf); }
@@ -105,8 +158,15 @@ function record(host, snap) {
     // déduplication si le snapshot n'a pas bougé (même ts)
     if (last && last.ts === s.ts) return;
     buf.push(s);
-    const max = Math.min(MAX_POINTS, Math.max(60, Math.round((config.load().historyMinutes || 30) * 60 / (config.load().pushIntervalMs / 1000))));
-    if (buf.length > max) buf.splice(0, buf.length - max);
+    // Rétention par horodatage : purge de tout ce qui est plus vieux que la
+    // fenêtre configurée — indépendamment de pushIntervalMs (bug P1 audit
+    // 2026.12 : la jauge dérivée de l'intervalle de push jetait la moitié
+    // des points collectés à 1 Hz).
+    const cutoff = now - (config.load().historyMinutes || 30) * 60000;
+    while (buf.length && buf[0].ts < cutoff) buf.shift();
+    // Garde-fou mémoire (~4 h @ 1 Hz — au-dessus du max UI 120 min ; ne mord
+    // qu'à une cadence très supérieure à 1 Hz)
+    while (buf.length > MAX_POINTS) buf.shift();
     scheduleSave();
   } catch { /* non-fatal */ }
 }
