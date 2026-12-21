@@ -41,7 +41,6 @@ const masterSnap = () => ({
 master.start({ getSnapshot: masterSnap, onChange: () => {} });
 setTimeout(() => { config.set({ mode: 'slave', masterIp: '127.0.0.1', port: 8597, masterToken: TOKEN }); slave.start(slaveSnap); }, 300);
 
-const t0 = Date.now();
 const check = setInterval(() => {
   const s = master.listSlaves()[0];
   if (s) master.setSlaveStatus(s.id, 'approved');

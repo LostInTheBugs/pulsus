@@ -3,7 +3,6 @@
 // connexion WebSocket et push des snapshots.
 
 const dgram = require('dgram');
-const path = require('path');
 const { WebSocket } = require('ws');
 const config = require('../config');
 const logger = require('../logger');
