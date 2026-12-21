@@ -5,6 +5,23 @@ const $ = sel => document.querySelector(sel);
 const content = $('#content');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Ancienneté des données — chaque mesure porte son horodatage individuel (`at`,
+// instant de la collecte côté main) ; le widget affiche l'âge pour rendre la
+// fraîcheur visible (P1 audit 2026.12 — collecte asynchrone, cadences hétérogènes).
+function ageSec(m) {
+  if (!m || m.at == null) return null;
+  return Math.max(0, Math.round((Date.now() - m.at) / 1000));
+}
+function fmtAge(s) {
+  if (s == null) return '';
+  return s < 60 ? s + 's' : Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0');
+}
+function withAge(m, hint) {
+  const a = fmtAge(ageSec(m));
+  if (!a) return hint || '';
+  return hint ? hint + ' · ' + a : a;
+}
+
 let config = { modules: {}, mode: 'standalone' };
 let histData = null;
 let lastSnap = null;
@@ -89,7 +106,7 @@ function cpuSection(m) {
     const v = Number.isFinite(+l) ? Math.max(0, Math.min(100, +l)) : 0;
     return `<span class="${v > 85 ? 'hotter' : v > 60 ? 'hot' : ''}" style="opacity:${(0.25 + v / 100 * 0.75).toFixed(3)}"></span>`;
   }).join('');
-  return section('CPU', `${m.brand}`, `
+  return section('CPU', withAge(m, m.brand), `
     ${row('Usage', m.usage + '%', m.usage > 85 ? 'bad' : m.usage > 65 ? 'warn' : '')}
     ${bar(m.usage)}
     ${row('Load avg', m.loadAvg)}
@@ -105,7 +122,7 @@ function memorySection(m) {
   if (m.top && m.top.length) {
     top = m.top.map(p => row(p.name, `${p.memGB} GB`)).join('');
   }
-  return section('Memory', `${m.usedGB} / ${m.totalGB} GB`, `
+  return section('Memory', withAge(m, `${m.usedGB} / ${m.totalGB} GB`), `
     ${row('Used', `${m.usedGB} GB (${m.usagePct}%)`, m.usagePct > 85 ? 'bad' : m.usagePct > 65 ? 'warn' : '')}
     ${bar(m.usagePct)}
     ${row('Available', m.availableGB + ' GB')}
@@ -118,14 +135,14 @@ function disksSection(m) {
   if (!m || !m.ok) return section('Disks', 'unavailable', row('status', 'n/a'));
   const rows = m.filesystems.map(f => row(`${f.mount}`, `${f.usedGB} GB / ${f.totalGB} GB (${f.usePct}%)`, f.usePct > 90 ? 'bad' : f.usePct > 75 ? 'warn' : '')).join('');
   const io = m.io ? `I/O ↓${m.io.rxMBs} ↑${m.io.wxMBs} MB/s` : '';
-  return section('Disks', io, rows);
+  return section('Disks', withAge(m, io), rows);
 }
 
 function batterySection(m) {
   if (!m || !m.ok) return section('Battery', 'unavailable', row('status', 'n/a'));
   if (m.present === false) return section('Battery', 'not present', row('status', 'no battery'));
   const charging = m.isCharging ? '⚡ charging' : m.acConnected ? '🔌 on AC' : '🔋 discharging';
-  return section('Battery', charging, `
+  return section('Battery', withAge(m, charging), `
     ${row('Level', m.percent + '%', m.percent < 20 ? 'bad' : m.percent < 40 ? 'warn' : 'good')}
     ${bar(m.percent)}
     ${row('Time left', m.timeRemaining || '—')}
@@ -144,7 +161,7 @@ function networkSection(m) {
     `↓${i.rxMBs} ↑${i.txMBs} MB/s`, i.rxMBs > 5 || i.txMBs > 5 ? 'warn' : '')).join('');
   const wan = m.wan;
   const wanTxt = wan && wan.ip ? `${wan.ip}${wan.country ? ' · ' + wan.country : ''}` : '—';
-  return section('Network', ifaces.length ? `${ifaces.length} iface(s)` : '', `
+  return section('Network', withAge(m, ifaces.length ? `${ifaces.length} iface(s)` : ''), `
     ${rows}
     ${row('WAN', wanTxt)}
     ${m.routes && m.routes.length ? row('Routes', m.routes.length + ' (default: ' + (m.routes.find(r => r.isDefault)?.gateway || '—') + ')') : ''}
@@ -157,14 +174,14 @@ function connectivitySection(m) {
   const usb = m.usb || [];
   const btRows = bt.length ? bt.map(d => row(d.name, d.connected ? '✓ connected' : 'off', d.connected ? 'good' : '')).join('') : row('Bluetooth', 'none');
   const usbRows = usb.length ? usb.slice(0, 6).map(d => row(d.name, d.type || '')).join('') : row('USB', 'none');
-  return section('Devices', `${bt.length} BT · ${usb.length} USB`, `${btRows}${usbRows}`);
+  return section('Devices', withAge(m, `${bt.length} BT · ${usb.length} USB`), `${btRows}${usbRows}`);
 }
 
 function sensorsSection(m) {
   if (!m || !m.ok) return section('Sensors', 'unavailable', row('status', 'n/a'));
   const fans = m.fans && m.fans.length ? m.fans.map(f => row('Fan', f.speedRpm + ' RPM')).join('') : '';
   const smart = m.smart && m.smart.length ? m.smart.map(s => row(s.device, `${s.status || 'n/a'}${s.temperature != null ? ' · ' + s.temperature + '°C' : ''}`, s.status === 'FAILED' ? 'bad' : '')).join('') : '';
-  return section('Sensors', m.cpuTemp != null ? `${m.cpuTemp}°C` : '', `
+  return section('Sensors', withAge(m, m.cpuTemp != null ? `${m.cpuTemp}°C` : ''), `
     ${row('CPU temp', m.cpuTemp != null ? m.cpuTemp + '°C' : '—', tempCls(m.cpuTemp))}
     ${fans || row('Fans', '—')}
     ${smart || row('SMART', '—')}
@@ -173,7 +190,7 @@ function sensorsSection(m) {
 
 function gpuSection(m) {
   if (!m || !m.ok) return section('GPU', 'unavailable', row('status', 'n/a'));
-  return (m.controllers || []).map(c => section('GPU', c.model, `
+  return (m.controllers || []).map(c => section('GPU', withAge(m, c.model), `
     ${c.utilizationPct != null ? `${row('Utilization', c.utilizationPct + '%', c.utilizationPct > 85 ? 'bad' : '')}${bar(c.utilizationPct)}` : row('Utilization', '—')}
     ${c.memoryUsedGB != null && c.memoryTotalGB != null ? row('VRAM', `${c.memoryUsedGB} / ${c.memoryTotalGB} GB`) : c.vramGB != null ? row('VRAM', c.vramGB + ' GB') : ''}
     ${c.temperature != null ? row('Temp', c.temperature + '°C', tempCls(c.temperature)) : ''}
@@ -184,7 +201,7 @@ function gpuSection(m) {
 function llmSection(m) {
   if (!m || !m.ok) return section('LLM', 'unavailable', row('status', 'n/a'));
   if (!m.detected) return section('LLM', 'not detected', row('status', 'no local LLM server'));
-  return m.servers.map(s => section('LLM · ' + s.name, s.running && s.running.length ? `${s.running.length} task(s)` : 'idle', `
+  return m.servers.map(s => section('LLM · ' + s.name, withAge(m, s.running && s.running.length ? `${s.running.length} task(s)` : 'idle'), `
     ${s.models.length ? s.models.map(md => row(md.id, md.memGB != null ? md.memGB + ' GB' : '')).join('') : row('Models', 'none')}
     ${s.running && s.running.length ? '<div style="margin-top:3px">' + s.running.map(r => row('▶ ' + (r.id || r.prompt || ''), '')).join('') + '</div>' : ''}
     ${s.memoryTotalGB != null ? row('LLM memory', s.memoryTotalGB + ' GB') : ''}
@@ -208,7 +225,7 @@ function vmsSection(m) {
     return row(`${v.engine} · ${v.name}`, details.join(' · ') || v.state);
   }).join('');
   const hint = d && d.present ? `Docker ${d.version} · ${d.running}/${d.total} run` : (m.vms && m.vms.length ? m.vms.length + ' VM(s)' : '');
-  return section('Virtualization', hint, `
+  return section('Virtualization', withAge(m, hint), `
     ${m.hypervisor ? row('Hypervisor', m.hypervisor + ' (guest)') : ''}
     ${dockerRows || (!d || !d.present ? row('Docker', 'not installed') : '')}
     ${vmRows}

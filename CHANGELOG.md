@@ -2,6 +2,14 @@
 
 All notable changes to Pulsus are documented in this file.
 
+## [2026.12.004] — 2026-12-21
+
+### Fixed
+
+- **Stale measurements can no longer overwrite fresh ones** (P1, reproduced): the collection loop ticks every second regardless of whether the previous collection finished, and a collector can take up to 8 s (module timeout). A slow collection could resolve *after* a faster, later one and overwrite its result — charts jumping backwards. Each collector now has a `busy` guard (two concurrent runs of the same collector are impossible) and a run sequence number: results from superseded runs are dropped instead of being published.
+- **Per-measure timestamps**: every published measurement now carries its individual `at` field (collection start instant), and the widget displays data age per section (`· 3s`, `· 1m05`) so staleness is visible.
+- New regression test `scripts/test-collectors-race.js`: reproduces the 2 600 ms / 10 ms CPU scenario (never two concurrent runs; a stale value never replaces a fresh one) and the timeout-then-late-response scenario (the late response is dropped). Deliberately slowed collectors; fails against the pre-fix code (verified).
+
 ## [2026.12.003] — 2026-12-21
 
 ### Fixed
