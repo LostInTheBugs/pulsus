@@ -2,6 +2,15 @@
 
 All notable changes to Pulsus are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **History is no longer lost during continuous collection** (P1, reproduced): the 15 s save debounce was reset by every sample — with collection running at 1 sample/s, `history.json` was never written at all. Saving is now periodic: a write is guaranteed at most 15 s after the first pending sample and is never postponed by a continuous stream.
+- **Atomic history writes**: `history.json` is written via a temp file + rename, so a crash mid-write can no longer leave a truncated file behind.
+- **History is flushed on app exit**: the `before-quit` handler now calls `history.flush()` alongside `logger.flushSync()` — previously only logs were flushed, so the last (up to 15 s) of samples was lost on restart.
+- New regression test `scripts/test-history-persist.js`: 17 s of continuous collection must produce a valid `history.json` with no leftover partial writes; the test fails against the pre-fix code (verified by falsification).
+
 ## [2026.12.001] — 2026-12-21
 
 ### Security
