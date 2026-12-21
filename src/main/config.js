@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
+const perfProfiles = require('./perf-profiles');
 
 const DEFAULTS = {
   mode: 'standalone', // 'standalone' | 'master' | 'slave'
@@ -20,6 +21,8 @@ const DEFAULTS = {
   chartMode: 'instant', // 'instant' | 'history' (courbes)
   historyEnabled: true,
   historyMinutes: 30,   // fenêtre de l'historique en mémoire
+  perfProfile: 'normal', // 'economy' | 'normal' | 'realtime' | 'battery' | 'custom'
+  customIntervals: { fast: 2, medium: 10, slow: 60 }, // secondes — profil 'custom' uniquement
   autoStart: false,     // démarrage au login (Windows/macOS/Linux)
   syncMode: 'push',     // maître ↔ esclave : 'push' | 'pull' | 'both'
   language: 'auto',     // 'auto' | 'fr' | 'en'
@@ -64,9 +67,9 @@ function load() {
   try {
     const raw = fs.readFileSync(configPath(), 'utf8');
     const parsed = JSON.parse(raw);
-    cache = { ...DEFAULTS, ...parsed, widget: { ...DEFAULTS.widget, ...(parsed.widget || {}) }, modules: { ...DEFAULTS.modules, ...(parsed.modules || {}) } };
+    cache = { ...DEFAULTS, ...parsed, widget: { ...DEFAULTS.widget, ...(parsed.widget || {}) }, modules: { ...DEFAULTS.modules, ...(parsed.modules || {}) }, customIntervals: { ...DEFAULTS.customIntervals, ...(parsed.customIntervals || {}) } };
   } catch {
-    cache = { ...DEFAULTS, widget: { ...DEFAULTS.widget }, modules: { ...DEFAULTS.modules } };
+    cache = { ...DEFAULTS, widget: { ...DEFAULTS.widget }, modules: { ...DEFAULTS.modules }, customIntervals: { ...DEFAULTS.customIntervals } };
   }
   // Réparation des valeurs corrompues
   cache.mode = normalize(cache.mode, ['standalone', 'master', 'slave'], 'standalone');
@@ -75,6 +78,10 @@ function load() {
   cache.language = ['auto', 'fr', 'en'].includes(cache.language) ? cache.language : 'auto';
   cache.logLevel = ['debug', 'info', 'warn', 'error'].includes(cache.logLevel) ? cache.logLevel : 'info';
   cache.theme = ['dark', 'light', 'amoled', 'compact'].includes(cache.theme) ? cache.theme : 'dark';
+  cache.perfProfile = perfProfiles.isValid(cache.perfProfile) ? cache.perfProfile : perfProfiles.DEFAULT_PROFILE;
+  // customIntervals : bornés comme au moment de l'usage (resolve), pour que
+  // la valeur stockée reste égale à la valeur effective
+  cache.customIntervals = perfProfiles.resolve(perfProfiles.CUSTOM, cache.customIntervals);
   // barMode : migration depuis l'ancien format {metric:'cpu'} → {metrics:[...]}
   const bar = cache.barMode || {};
   if (typeof bar.metric === 'string' && !Array.isArray(bar.metrics)) bar.metrics = [bar.metric];
@@ -93,7 +100,7 @@ function save(cfg) {
 
 function set(patch) {
   const cfg = load();
-  const next = { ...cfg, ...patch, widget: { ...cfg.widget, ...(patch.widget || {}) }, modules: { ...cfg.modules, ...(patch.modules || {}) } };
+  const next = { ...cfg, ...patch, widget: { ...cfg.widget, ...(patch.widget || {}) }, modules: { ...cfg.modules, ...(patch.modules || {}) }, customIntervals: { ...cfg.customIntervals, ...(patch.customIntervals || {}) } };
   save(next);
   return next;
 }

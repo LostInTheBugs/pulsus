@@ -495,6 +495,7 @@ function applyComm(cfg) {
 function applyMode(cfg) {
   applyComm(cfg);
   collectors.setEnabled(cfg.modules);
+  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals);
   rebuildTrayMenu();
 }
 
@@ -521,6 +522,9 @@ slaveClient.onConfig(clean => {
   // Appliquer réellement les modules (la boucle de collecte n'émet plus les
   // modules désactivés → ils disparaissent des snapshots poussés au master)
   collectors.setEnabled(next.modules);
+  // Le profil de perf n'est pas poussé par le maître (réglage local par
+  // machine) — réappliquer la config locale est idempotent et cohérent.
+  collectors.applyProfile(next.perfProfile, next.customIntervals);
   logger.info('slave', 'remote config from master:', JSON.stringify(clean));
   // Refléter dans les fenêtres ouvertes (thème inchangé, mais modules…)
   for (const w of [widgetWin, settingsWin]) {
@@ -534,14 +538,15 @@ ipcMain.handle('config:get', () => ({ ...config.load(), portable: PORTABLE_MODE,
 // durcissement : un renderer compromis ne doit pas pouvoir écrire des clés
 // arbitraires dans la config). Seules les clés de DEFAULTS sont acceptées,
 // hors authToken (piloté uniquement par auth:regenerate). Les sous-objets
-// (modules, barMode, widget) sont filtrés clé par clé contre les DEFAULTS.
+// (modules, barMode, widget, customIntervals) sont filtrés clé par clé contre
+// les DEFAULTS.
 const CONFIG_SET_KEYS = new Set(Object.keys(config.DEFAULTS).filter(k => k !== 'authToken'));
 function sanitizeConfigPatch(patch) {
   const out = {};
   if (!patch || typeof patch !== 'object') return out;
   for (const [k, v] of Object.entries(patch)) {
     if (!CONFIG_SET_KEYS.has(k)) { logger.warn('config', 'config:set — clé refusée :', k); continue; }
-    if ((k === 'modules' || k === 'barMode' || k === 'widget') && v && typeof v === 'object') {
+    if ((k === 'modules' || k === 'barMode' || k === 'widget' || k === 'customIntervals') && v && typeof v === 'object') {
       const def = config.DEFAULTS[k];
       const sub = {};
       for (const sk of Object.keys(def)) {
@@ -567,6 +572,9 @@ ipcMain.handle('config:set', (_e, patch) => {
   // master/slave (audit 2026.12 P2). Les effets hors comm restent systématiques.
   if (commChanged(prev, next)) applyComm(next);
   collectors.setEnabled(next.modules);
+  // Cadence de collecte à chaud (audit perf 2026.12) — le profil ne touche
+  // pas les communications : pas de redémarrage master/slave.
+  collectors.applyProfile(next.perfProfile, next.customIntervals);
   rebuildTrayMenu();
   applyAutoStart(next);
   updater.start(next, onUpdateAvailable); // toggle checkUpdates → relance/arrête le timer
@@ -652,6 +660,9 @@ app.whenReady().then(() => {
     contents.on('will-navigate', e => e.preventDefault());
   });
   const cfg = config.load();
+  // Cadence de collecte selon le profil (audit perf 2026.12) — avant le
+  // premier tick pour que la config soit effective immédiatement.
+  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals);
   collectors.start(snap => {
     latestSnapshot = snap;
     history.record(snap.host && snap.host.hostname ? snap.host.hostname : 'local', snap);

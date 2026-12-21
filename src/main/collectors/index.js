@@ -5,6 +5,7 @@
 const os = require('os');
 const si = require('systeminformation');
 const logger = require('../logger');
+const perfProfiles = require('../perf-profiles');
 const cpu = require('./cpu');
 const memory = require('./memory');
 const disks = require('./disks');
@@ -24,6 +25,15 @@ const vms = require('./vms');
 const FAST_MS = 2000;   // cpu, memory, network, gpu
 const MEDIUM_MS = 10000; // disks, battery, sensors
 const SLOW_MS = 60000;  // connectivity, llm
+
+// Tier de chaque collecteur : la cadence effective est pilotée par le profil
+// de performance (perf-profiles.js) via applyProfile(). Les intervalles
+// ci-dessous sont ceux du profil 'normal' et servent de valeurs initiales.
+const TIER = {
+  cpu: 'fast', memory: 'fast', network: 'fast', gpu: 'fast',
+  disks: 'medium', battery: 'medium', sensors: 'medium', vms: 'medium',
+  connectivity: 'slow', llm: 'slow'
+};
 
 const MODULES = {
   cpu: { collector: cpu, interval: FAST_MS, last: 0, data: null, busy: false, seq: 0 },
@@ -125,4 +135,16 @@ function stop() {
 
 function setEnabled(modules) { enabled = modules; }
 
-module.exports = { start, stop, setEnabled, tick, MODULES };
+// Applique un profil de cadence (audit perf 2026.12) : recalcule l'intervalle
+// de chaque module selon son tier. Pur calcul — n'affecte ni les
+// communications ni le timer (le tick 1 s filtre déjà par m.interval), donc
+// applicable à chaud sans redémarrer quoi que ce soit.
+function applyProfile(profile, customIntervals) {
+  const sec = perfProfiles.resolve(profile, customIntervals);
+  for (const [name, m] of Object.entries(MODULES)) {
+    const tier = TIER[name];
+    if (tier && sec[tier]) m.interval = sec[tier] * 1000;
+  }
+}
+
+module.exports = { start, stop, setEnabled, tick, applyProfile, MODULES };
