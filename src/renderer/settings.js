@@ -12,6 +12,12 @@ let lastSlavesSig = '';
 let currentMode = 'standalone'; // source de vérité du mode (jamais le texte du badge)
 const $ = sel => document.querySelector(sel);
 
+// Échappement HTML — toute valeur venant d'un esclave (nom, hôte, plateforme)
+// est non fiable : un esclave compromis ne doit pas pouvoir injecter du HTML
+// dans la fenêtre de paramètres du master (audit 2026.12 — XSS stocké).
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 async function load() {
   config = await window.pulsus.getConfig();
   updateModeUI(config.mode);
@@ -55,7 +61,8 @@ function renderUpdateResult(u) {
   $('#btnShowDiff').style.display = 'none';
   if (!u) { box.textContent = ''; return; }
   if (u.available) {
-    box.innerHTML = pulsusI18n.t('update.available').replace('{latest}', u.latest)
+    // u.latest vient de GitHub (nom de tag) — échappé avant injection HTML
+    box.innerHTML = pulsusI18n.t('update.available').replace('{latest}', esc(u.latest))
       + ' <button id="btnSeeRelease" class="mini">' + pulsusI18n.t('btn.seeRelease') + '</button>';
     const btn = $('#btnSeeRelease');
     if (btn) btn.addEventListener('click', () => window.pulsus.openUpdate(u.url));
@@ -161,14 +168,14 @@ async function refreshSlaves() {
     div.className = 'slave';
     div.innerHTML = `
       <div>
-        <div class="name">${s.name}</div>
-        <div class="meta">${s.hostname} · ${s.platform} · ${s.ip}${s.connected ? ' · en ligne' : ' · hors ligne'}</div>
+        <div class="name">${esc(s.name)}</div>
+        <div class="meta">${esc(s.hostname)} · ${esc(s.platform)} · ${esc(s.ip)}${s.connected ? ' · en ligne' : ' · hors ligne'}</div>
       </div>
-      <span class="st ${s.status}">${s.status === 'approved' ? 'validé' : s.status === 'pending' ? 'en attente' : 'refusé'}</span>
+      <span class="st ${esc(s.status)}">${s.status === 'approved' ? 'validé' : s.status === 'pending' ? 'en attente' : 'refusé'}</span>
       <div class="actions">
-        ${s.status !== 'approved' ? `<button class="mini" data-act="approve" data-id="${s.id}">Valider</button>` : ''}
-        ${s.status !== 'rejected' ? `<button class="mini" data-act="reject" data-id="${s.id}">Refuser</button>` : ''}
-        <button class="mini" data-act="remove" data-id="${s.id}">Suppr.</button>
+        ${s.status !== 'approved' ? `<button class="mini" data-act="approve" data-id="${esc(s.id)}">Valider</button>` : ''}
+        ${s.status !== 'rejected' ? `<button class="mini" data-act="reject" data-id="${esc(s.id)}">Refuser</button>` : ''}
+        <button class="mini" data-act="remove" data-id="${esc(s.id)}">Suppr.</button>
       </div>`;
     div.querySelectorAll('button[data-act]').forEach(btn => {
       btn.addEventListener('click', async () => {

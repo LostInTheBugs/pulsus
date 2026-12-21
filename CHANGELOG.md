@@ -2,6 +2,33 @@
 
 All notable changes to Pulsus are documented in this file.
 
+## [Unreleased]
+
+### Security
+
+- **Settings window XSS (stored).** Slave-provided fields (name, hostname,
+  platform, IP, id, status) and GitHub release tag names were injected into
+  the settings HTML without escaping. A compromised slave could run scripts in
+  the master's settings window. All interpolated values are now escaped;
+  `scripts/test-xss.js` gains four checks covering `settings.js` (they fail
+  against the old code).
+- **`config:set` IPC whitelist.** The renderer could merge arbitrary keys
+  into the config (including `authToken`). Only keys present in `DEFAULTS`
+  are now accepted, `authToken` excluded (managed exclusively by
+  `auth:regenerate`); nested objects (`modules`, `barMode`, `widget`) are
+  filtered key-by-key against the defaults.
+- **Linux autostart sandbox.** The `.desktop` entry no longer launches the
+  app with `--no-sandbox` (all BrowserWindows already run sandboxed since
+  the 2026.08 hardening).
+- **`update:open` URL validation.** Only HTTPS URLs on `github.com` /
+  `*.githubusercontent.com` are handed to the OS browser; anything else is
+  refused and logged.
+- **Dependencies.** `npm audit fix`: ws → 8.23.4, systeminformation →
+  5.33.38, electron → 44.13.3 (plus transitive cross-spawn, brace-expansion,
+  js-yaml, undici). 21 advisories → 13; the 13 remaining are build-time-only
+  (electron-builder chain, no in-range fix — npm's suggestion is a major
+  downgrade to 24.13.3, rejected).
+
 ## [2026.09.001] — 2026-09-13
 
 ### Changed

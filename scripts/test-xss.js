@@ -89,5 +89,72 @@ check('row() valeur échappée', r.includes(ESCAPED) && !r.includes(PAYLOAD));
 // 6. row() avec null → tiret, pas d'erreur
 check('row() null → tiret', sandbox.row('k', null).includes('—'));
 
-console.log(failures ? `XSS TEST FAILED (${failures} échec(s))` : 'XSS TEST PASSED');
-process.exit(failures ? 1 : 0);
+// --- 2e partie : fenêtre de paramètres (settings.js) ---------------------------
+// Audit 2026.12 : les champs des esclaves (nom, hôte, plateforme) étaient
+// injectés dans le HTML sans échappement — XSS stocké côté master.
+const els = {}; // un élément stub par sélecteur (pour inspecter innerHTML après coup)
+const created = []; // éléments créés via document.createElement (cartes esclaves…)
+const mkEl = () => ({
+  innerHTML: '', textContent: '', value: '', href: '', title: '', className: '',
+  style: { setProperty() {} }, dataset: {}, checked: false,
+  classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+  addEventListener() {}, appendChild() {}, setAttribute() {}, focus() {}, remove() {},
+  querySelector: () => null, querySelectorAll: () => []
+});
+const doc2 = {
+  body: mkEl(), visibilityState: 'visible',
+  getElementById: sel => (els['#' + sel] ||= mkEl()),
+  querySelector: sel => (els[sel] ||= mkEl()),
+  querySelectorAll: () => [],
+  createElement: () => { const e = mkEl(); created.push(e); return e; },
+  addEventListener() {}
+};
+const sandbox2 = {
+  document: doc2,
+  localStorage: { getItem: () => null, setItem() {} },
+  fetch: () => new Promise(() => {}),
+  WebSocket: class { constructor() {} on() {} send() {} close() {} },
+  navigator: { language: 'fr' },
+  location: { protocol: 'http:', host: 'localhost:8597' },
+  setInterval: () => 0, clearInterval() {},
+  setTimeout, clearTimeout,
+  console,
+  pulsusI18n: {
+    t: k => (k === 'update.available' ? 'Nouvelle version disponible : {latest}' : k),
+    setLang() {}, apply() {}
+  }
+};
+sandbox2.window = sandbox2;
+sandbox2.globalThis = sandbox2;
+sandbox2.window.pulsus = {
+  getConfig: async () => ({ mode: 'master', modules: {}, language: 'fr' }),
+  listSlaves: async () => [{
+    id: 'slave-evil', name: PAYLOAD, hostname: PAYLOAD, platform: PAYLOAD,
+    ip: '10.0.0.5', status: 'pending', connected: false
+  }],
+  getUpdate: async () => ({
+    available: true, latest: PAYLOAD,
+    url: 'https://github.com/LostInTheBugs/pulsus/releases/tag/v1', releases: []
+  })
+};
+
+const src2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'settings.js'), 'utf8');
+vm.createContext(sandbox2);
+vm.runInContext(src2, sandbox2, { filename: 'settings.js' });
+
+(async () => {
+  // load() est appelé en fin de script (asynchrone) — attendre son achèvement
+  await new Promise(r => setTimeout(r, 120));
+
+  // Les cartes esclaves sont créées via createElement — inspecter leur innerHTML
+  const slavesHtml = created.map(e => e.innerHTML).join('\n') + ((els['#slaves'] || {}).innerHTML || '');
+  check('settings : nom d\'esclave échappé', slavesHtml.includes(ESCAPED) && !slavesHtml.includes(PAYLOAD));
+  check('settings : hostname esclave échappé', (slavesHtml.match(/&lt;img/g) || []).length >= 2);
+  check('settings : pas de balise injectée', !/<img/i.test(slavesHtml));
+
+  const updHtml = (els['#update-result'] || {}).innerHTML || '';
+  check('settings : tag de release échappé', updHtml.includes(ESCAPED) && !updHtml.includes(PAYLOAD));
+
+  console.log(failures ? `XSS TEST FAILED (${failures} échec(s))` : 'XSS TEST PASSED');
+  process.exit(failures ? 1 : 0);
+})();
