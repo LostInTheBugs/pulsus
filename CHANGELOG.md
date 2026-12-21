@@ -2,6 +2,17 @@
 
 All notable changes to Pulsus are documented in this file.
 
+## [2026.12.005] — 2026-12-21
+
+### Fixed
+
+- **Windows system bar no longer uses a macOS-only API** (P1, 2026.12 audit): the "in the bar" mode called `tray.setTitle()` on Windows to show live metrics next to the tray icon — but that method is macOS-only (`@platform darwin` in Electron's type declarations, verified on electron ^44) and a no-op on Windows: the mode displayed nothing there. The same call was also made when disabling the mode in settings.
+- **Per-platform implementation** (decision extracted into a testable module, `src/main/tray-bar.js`):
+  - Windows: dynamically generated PNG icon (rasterized through the existing hidden canvas) + tooltip — `tray.setImage()` works on all platforms;
+  - macOS: `tray.setTitle()` + dynamic icon for the "numeric" style (native text next to the icon), PNG icon for the graphical styles;
+  - Linux: dynamically generated PNG icon adapted to the desktop environment (same canvas pipeline as macOS).
+- New regression test `scripts/test-tray-platform.js`: the platform × style decision matrix (`title` for macOS + numeric only, `png` everywhere else including unknown platforms), plus a static guard checking that every `tray.setTitle()` call in `src/main/index.js` is gated by a darwin decision — fails against the pre-fix code (verified: 2 ungated calls detected).
+
 ## [2026.12.004] — 2026-12-21
 
 ### Fixed
