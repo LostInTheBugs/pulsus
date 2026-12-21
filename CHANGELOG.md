@@ -2,7 +2,7 @@
 
 All notable changes to Pulsus are documented in this file.
 
-## [Unreleased]
+## [2026.12.001] — 2026-12-21
 
 ### Security
 
