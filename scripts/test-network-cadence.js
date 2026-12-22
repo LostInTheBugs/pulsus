@@ -328,6 +328,66 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   global.fetch = realFetch;
   delete require.cache[require.resolve('../src/main/collectors/network')];
 
+  // ── 13ter. Pas de géolocalisation après désactivation (revue Fred 2026.12) ──
+  // La réponse ipify arrive APRÈS la désactivation : le contrôle stale() placé
+  // juste après la récupération de l'IP doit empêcher le lancement de la
+  // requête ip-api (confidentialité — aucune requête sortante de plus).
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f13c = require('../src/main/collectors/network');
+  let calls13c = [];
+  let resolveIp13c;
+  global.fetch = async (url) => {
+    calls13c.push(String(url));
+    if (String(url).includes('ipify')) {
+      return new Promise(res => { resolveIp13c = () => res({ json: async () => ({ ip: '203.0.113.9' }) }); });
+    }
+    return { json: async () => ({ status: 'success', country: 'FR', city: 'Paris', isp: 'ISP' }) };
+  };
+  const p13c = f13c._wan(); // requête ipify en cours
+  f13c.configure({ wanEnabled: false }); // désactivation avant la réponse ipify
+  resolveIp13c(); // la réponse ipify arrive après la désactivation
+  const r13c = await p13c;
+  t('wan() : snapshot vide après désactivation pendant la requête', r13c.ip === null);
+  t('wan() : aucune requête de géolocalisation après désactivation (stale après IP)',
+    !calls13c.some(c => c.includes('ip-api')));
+  f13c.configure({ wanEnabled: true }); // réactivation + nettoyage
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 13quater. Interruption de la requête en vol à la désactivation ────────
+  // « Dans l'idéal » de Fred : conserver le AbortController actif permet
+  // d'interrompre immédiatement la requête ipify en cours (au lieu de la
+  // laisser se terminer puis ignorer sa réponse).
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f13d = require('../src/main/collectors/network');
+  let calls13d = [];
+  let ipifyAborted13d = false;
+  global.fetch = async (url, opts) => {
+    calls13d.push(String(url));
+    if (String(url).includes('ipify')) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve({ json: async () => ({ ip: '203.0.113.10' }) }), 3000);
+        const sig = opts && opts.signal;
+        if (sig) {
+          if (sig.aborted) { clearTimeout(timer); ipifyAborted13d = true; reject(new Error('aborted')); return; }
+          sig.addEventListener('abort', () => { clearTimeout(timer); ipifyAborted13d = true; reject(new Error('aborted')); });
+        }
+      });
+    }
+    return { json: async () => ({ status: 'success', country: 'FR' }) };
+  };
+  const p13d = f13d._wan(); // ipify en vol (timer 3 s)
+  await sleep(20); // laisse la requête démarrer
+  f13d.configure({ wanEnabled: false }); // désactivation → doit interrompre
+  const r13d = await p13d; // sans abort : attendu ~3 s ; avec abort : immédiat
+  t('wan() en vol : requête ipify interrompue à la désactivation (abort)',
+    ipifyAborted13d === true && r13d.ip === null);
+  t('wan() en vol : aucune géolocalisation lancée après interruption',
+    !calls13d.some(c => c.includes('ip-api')));
+  f13d.configure({ wanEnabled: true });
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
   // ── 14. Aucun accès Internet → backoff sans ralentissement local ─────────
   // (tableau Fred) : la résolution WAN échoue → collect() reste hors chemin
   // critique, l'échec compte, la fenêtre de backoff empêche tout re-fetch.

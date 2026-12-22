@@ -8,6 +8,7 @@ let wanInfo = null;        // { ip, country, city, isp, fetchedAt } — source t
 let wanFails = 0;          // échecs consécutifs → temporisation progressive (30 s → 10 min max)
 let wanNextTryAt = 0;      // plus tôt la prochaine tentative (backoff après échec)
 let wanInFlight = null;    // une seule requête WAN simultanée (dédup)
+let wanCtrl = null;        // AbortController de la requête WAN en cours (interrompable à la désactivation)
 let wanEnabled = true;     // désactivable dans les paramètres (revue Fred 2026.12)
 let lastWan = null;        // dernière valeur WAN résolue par collect (snapshot non bloquant)
 let lastUnknownSig = '';   // signature des interfaces inconnues (garde anti-boucle checkNetChange)
@@ -152,6 +153,13 @@ function resetWan() {
   wanFails = 0;
   wanNextTryAt = 0;
   wanGeneration++;
+  // Interruption immédiate de la requête WAN en cours (revue Fred 2026.12) :
+  // sans abort, la requête ipify se termine quand même (fuite de
+  // confidentialité + bande passante) même si sa réponse est ensuite ignorée.
+  if (wanCtrl) {
+    try { wanCtrl.abort(); } catch { /* déjà terminé */ }
+    wanCtrl = null;
+  }
 }
 
 async function wan() {
@@ -163,11 +171,18 @@ async function wan() {
   wanInFlight = (async () => {
     callCount.wan++; // résolution effective (cache et temporisation déjà testés au-dessus)
     const stale = () => gen !== wanGeneration || !wanEnabled;
+    let ctrl = null;
+    let t = null;
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 4000);
+      ctrl = new AbortController();
+      wanCtrl = ctrl; // référence pour interrompre la requête en cours à la désactivation
+      t = setTimeout(() => ctrl.abort(), 4000);
       const ipRes = await fetch('https://api.ipify.org?format=json', { signal: ctrl.signal });
       const { ip } = await ipRes.json();
+      // Désactivation survenue après la récupération de l'IP : ne pas lancer la
+      // requête de géolocalisation (revue Fred 2026.12 — aucune requête sortante
+      // de plus après coupure WAN). Le contrôle final est conservé en filet.
+      if (stale()) return { ...WAN_NULL };
       let country = null, city = null, isp = null;
       if (wanInfo && wanInfo.ip === ip) {
         // IP publique inchangée : géographie réutilisée — pas de 2e appel
@@ -184,7 +199,6 @@ async function wan() {
           }
         } catch { /* geo is best-effort */ }
       }
-      clearTimeout(t);
       if (stale()) return { ...WAN_NULL }; // réponse tardive ignorée (revue Fred 2026.12)
       wanInfo = { ip, country, city, isp, fetchedAt: Date.now() };
       wanFails = 0;
@@ -199,6 +213,8 @@ async function wan() {
       }
       return wanInfo || { ...WAN_NULL }; // conservation de la dernière valeur connue
     } finally {
+      if (t) clearTimeout(t); // nettoyage du timer sur tous les chemins (succès, échec, abort)
+      if (wanCtrl === ctrl) wanCtrl = null;
       wanInFlight = null;
     }
   })();
