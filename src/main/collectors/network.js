@@ -70,8 +70,14 @@ function configure(intervals) {
     if (Number.isFinite(v) && v >= 1000) tierMs[k] = v;
   }
   // Désactivation de la détection WAN (paramètres — revue Fred 2026.12) :
-  // plus aucune requête sortante pour l'IP publique.
-  if (typeof intervals.wanEnabled === 'boolean') wanEnabled = intervals.wanEnabled;
+  // plus aucune requête sortante pour l'IP publique. La transition
+  // activé → désactivé purge les caches WAN (resetWan) : le snapshot repart
+  // vide et les réponses encore en cours sont ignorées à leur arrivée.
+  if (typeof intervals.wanEnabled === 'boolean') {
+    const wasEnabled = wanEnabled;
+    wanEnabled = intervals.wanEnabled;
+    if (wasEnabled && !wanEnabled) resetWan();
+  }
 }
 
 // Compteur d'appels système RÉELS (instrumentation lot E) : chaque incrément
@@ -134,14 +140,29 @@ const WAN_CACHE_MS = 3600000;    // 1 h
 const WAN_BACKOFF_BASE = 30000;  // 30 s
 const WAN_BACKOFF_MAX = 600000;  // 10 min
 const WAN_NULL = { ip: null, country: null, city: null, isp: null };
+let wanGeneration = 0;     // incrémentée à chaque désactivation : les réponses
+                           // des requêtes encore en cours sont alors ignorées
+
+// Purge complète à la désactivation (revue Fred 2026.12) : caches vidés et
+// génération incrémentée — une réponse WAN en cours d'arrivée ne repeuple
+// plus rien (ni cache ni snapshot), et le WAN repart vide.
+function resetWan() {
+  wanInfo = null;
+  lastWan = null;
+  wanFails = 0;
+  wanNextTryAt = 0;
+  wanGeneration++;
+}
 
 async function wan() {
   if (!wanEnabled) return { ...WAN_NULL };
   if (wanInfo && Date.now() - wanInfo.fetchedAt < WAN_CACHE_MS) return wanInfo;
   if (Date.now() < wanNextTryAt) return wanInfo || { ...WAN_NULL }; // temporisation en cours
   if (wanInFlight) return wanInFlight; // une requête à la fois
+  const gen = wanGeneration; // désactivation pendant la requête → réponse ignorée
   wanInFlight = (async () => {
     callCount.wan++; // résolution effective (cache et temporisation déjà testés au-dessus)
+    const stale = () => gen !== wanGeneration || !wanEnabled;
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 4000);
@@ -164,14 +185,18 @@ async function wan() {
         } catch { /* geo is best-effort */ }
       }
       clearTimeout(t);
+      if (stale()) return { ...WAN_NULL }; // réponse tardive ignorée (revue Fred 2026.12)
       wanInfo = { ip, country, city, isp, fetchedAt: Date.now() };
       wanFails = 0;
       wanNextTryAt = 0;
       return wanInfo;
     } catch {
       // Temporisation progressive : 30 s → 1 min → 2 min → 4 min → 8 min → 10 min max.
-      wanFails++;
-      wanNextTryAt = Date.now() + Math.min(WAN_BACKOFF_BASE * 2 ** (wanFails - 1), WAN_BACKOFF_MAX);
+      // Pas de backoff si la requête a été purgée par une désactivation.
+      if (!stale()) {
+        wanFails++;
+        wanNextTryAt = Date.now() + Math.min(WAN_BACKOFF_BASE * 2 ** (wanFails - 1), WAN_BACKOFF_MAX);
+      }
       return wanInfo || { ...WAN_NULL }; // conservation de la dernière valeur connue
     } finally {
       wanInFlight = null;
@@ -450,10 +475,13 @@ async function collect() {
     const ntAgg = statsRes.aggregate; // totaux netstat -e (repli ultime Windows)
     // WAN hors chemin critique (revue Fred 2026.12) : le snapshot n'attend
     // jamais Internet — il embarque la dernière valeur connue et déclenche un
-    // rafraîchissement en arrière-plan. Une connexion lente ne retarde plus
-    // l'affichage du débit local.
-    if (wanEnabled) deps.wan().then(w => { if (w && w.ip) lastWan = w; }).catch(() => {});
-    const wanData = lastWan || WAN_NULL;
+    // rafraîchissement en arrière-plan. Désactivé : aucune requête, snapshot
+    // vide, et les réponses encore en cours sont ignorées (génération WAN).
+    const wanGen = wanGeneration;
+    if (wanEnabled) deps.wan().then(w => {
+      if (wanGen === wanGeneration && wanEnabled && w && w.ip) lastWan = w;
+    }).catch(() => {});
+    const wanData = wanEnabled ? (lastWan || WAN_NULL) : WAN_NULL;
     checkNetChange(stats0 || []);
     // Les sources par plateforme sont choisies dans readStats() (chaîne +
     // mémorisation + réévaluation de la source principale — revue Fred

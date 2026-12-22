@@ -249,6 +249,85 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   t('checkNetChange : pas de relecture en boucle (signature inchangée)', ifaces12 === 2);
   delete require.cache[require.resolve('../src/main/collectors/network')];
 
+  // ── 13. Transition WAN complète (revue Fred 2026.12) ─────────────────────
+  // WAN activé → IP publique récupérée → WAN désactivé → snapshot vide →
+  // réponse tardive éventuelle ignorée → WAN réactivé → nouvelle récupération.
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f13 = require('../src/main/collectors/network');
+  const baseDeps13 = {
+    stats: async () => [],
+    ifaces: async () => [OK_IFACE],
+    gateway: async () => OK_GW,
+    routes: async () => OK_ROUTES
+  };
+  // 13a. Activé : l'IP publique est récupérée puis embarquée au tick suivant.
+  let wanCalls13 = 0;
+  f13._setDeps({
+    ...baseDeps13,
+    wan: async () => { wanCalls13++; return { ip: '192.0.2.1', country: 'FR', city: null, isp: null }; }
+  });
+  await f13.collect(); // déclenche le rafraîchissement WAN en arrière-plan
+  await sleep(50);
+  const s13a = await f13.collect();
+  t('WAN activé : IP publique récupérée puis embarquée au tick suivant',
+    wanCalls13 >= 1 && s13a.wan.ip === '192.0.2.1');
+  // 13b. Désactivé : snapshot vide immédiatement, aucune requête sortante.
+  f13.configure({ wanEnabled: false });
+  const s13b = await f13.collect();
+  t('WAN désactivé : snapshot vide (ancienne IP purgée)',
+    s13b.wan.ip === null && s13b.wan.country === null && s13b.wan.isp === null);
+  await sleep(50);
+  const s13c = await f13.collect();
+  t('WAN désactivé : snapshot toujours vide aux ticks suivants', s13c.wan.ip === null);
+  // 13c. Réponse tardive : lancée avant désactivation, résolue après → ignorée.
+  let resolveLate13;
+  f13._setDeps({ ...baseDeps13, wan: () => new Promise(res => { resolveLate13 = res; }) });
+  f13.configure({ wanEnabled: true }); // réactivé pour lancer la requête
+  await f13.collect(); // déclenche la requête WAN (en attente)
+  f13.configure({ wanEnabled: false }); // désactivation PENDANT la requête
+  resolveLate13({ ip: '192.0.2.1', country: 'FR', city: null, isp: null }); // réponse tardive
+  await sleep(50);
+  const s13d = await f13.collect();
+  t('WAN : réponse tardive ignorée après désactivation', s13d.wan.ip === null);
+  // 13d. Réactivé : nouvelle récupération (pas l'ancienne IP).
+  f13._setDeps({
+    ...baseDeps13,
+    wan: async () => ({ ip: '198.51.100.7', country: 'FR', city: null, isp: null })
+  });
+  f13.configure({ wanEnabled: true });
+  await f13.collect();
+  await sleep(50);
+  const s13e = await f13.collect();
+  t('WAN réactivé : nouvelle récupération (IP fraîche, pas l\'ancienne)',
+    s13e.wan.ip === '198.51.100.7' && s13e.wan.ip !== '192.0.2.1');
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 13bis. Génération interne de wan() : réponse en vol ignorée ───────────
+  // Même transition, mais au niveau de wan() avec fetch stubbé : une réponse
+  // ipify résolue APRÈS la désactivation ne repeuple ni cache ni retour.
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f13b = require('../src/main/collectors/network');
+  let resolveIp13;
+  global.fetch = async (url) => {
+    if (String(url).includes('ipify')) {
+      return new Promise(res => { resolveIp13 = () => res({ json: async () => ({ ip: '192.0.2.1' }) }); });
+    }
+    return { json: async () => ({ status: 'fail' }) }; // géo best-effort
+  };
+  const pLate13 = f13b._wan(); // requête en cours
+  f13b.configure({ wanEnabled: false }); // désactivation pendant la requête
+  resolveIp13(); // la réponse tardive arrive
+  const rLate13 = await pLate13;
+  t('wan() : réponse tardive ignorée (retour null, cache non repeuplé)', rLate13.ip === null);
+  f13b.configure({ wanEnabled: true }); // réactivation
+  global.fetch = async (url) => String(url).includes('ipify')
+    ? { json: async () => ({ ip: '198.51.100.7' }) }
+    : { json: async () => ({ status: 'fail' }) };
+  const rNew13 = await f13b._wan();
+  t('wan() réactivé : nouvelle récupération (IP fraîche)', rNew13.ip === '198.51.100.7');
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
   console.log(`\n${pass} pass, ${fail} fail`);
   fs.rmSync(fakeUserData, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);
