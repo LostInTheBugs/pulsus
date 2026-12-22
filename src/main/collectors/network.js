@@ -18,6 +18,31 @@ let prevNetstat = null;    // { rx, tx, at } pour le repli netstat -e
 let lastNetstatAt = 0;
 let txBrokenWin = false;   // SentBytes cassé (latch, Windows uniquement)
 
+// --- Sélection de la source de statistiques (revue Fred 2026.12) --------------
+// Lancer PowerShell coûte cher pour un widget permanent : une fois une source
+// fonctionnelle trouvée, on la conserve STATS_MEMORY_MS sans re-parcourir la
+// chaîne. À expiration, la chaîne est re-parcourue depuis la source principale
+// (réévaluation périodique) — si elle est réparée, on y revient. Au changement
+// de source, les compteurs de référence sont réinitialisés : des compteurs
+// différents ne sont pas comparables entre eux, sinon les débits sautent.
+const STATS_MEMORY_MS = 300000; // 5 min — durée de validité de la source mémorisée
+let statsSourceName = null;     // 'si' | 'netadapter' | 'netstat-e' | 'netstat-ib'
+let statsSourceAt = 0;          // instant où la source courante a été mémorisée/reconfirmée
+let statsMemoryMs = STATS_MEMORY_MS; // variable seulement pour les tests (_setStatsMemoryMs)
+
+// Chaîne des sources à essayer, par OS :
+// - darwin : netstat -ib d'abord (si.networkStats cassé sur macOS 26 — utun
+//            seuls) ; systeminformation en secours uniquement, pour ne payer
+//            systématiquement le coût des deux méthodes.
+// - win32  : systeminformation → Get-NetAdapterStatistics → netstat -e.
+// - linux  : systeminformation (lecture directe de /proc/net/dev à étudier
+//            plus tard si un benchmark montre que l'optimisation est pertinente).
+function statsChain() {
+  if (process.platform === 'darwin') return ['netstat-ib', 'si'];
+  if (process.platform === 'win32') return ['si', 'netadapter', 'netstat-e'];
+  return ['si'];
+}
+
 // --- Cadences internes (audit perf 2026.12) ----------------------------------
 // network reste officiellement tier fast : les débits ont besoin de 1-2 s.
 // Mais ses données n'ont pas toutes la même vitalité — trois cadences internes :
@@ -61,7 +86,11 @@ const deps = {
   ifaces: () => { callCount.ifaces++; return si.networkInterfaces(); },
   gateway: () => { callCount.gateway++; return si.networkGatewayDefault(); },
   routes: () => { callCount.routes++; return routes(); },
-  wan: () => wan() // wan() a son cache 1 h interne : on compte le fetch réel
+  wan: () => wan(), // wan() a son cache 1 h interne : on compte le fetch réel
+  // Sources subprocess (injectables pour les tests — revue Fred 2026.12) :
+  adapterStats: () => windowsAdapterStats(), // Windows : Get-NetAdapterStatistics
+  netstatE: () => netstatTotals(),           // Windows : netstat -e
+  netstatIB: () => netstatIB()               // macOS : netstat -ib
 };
 function _setDeps(over) { Object.assign(deps, over); }
 function getCallCount() { return { ...callCount }; }
@@ -273,6 +302,73 @@ async function netstatIB() {
   }
 }
 
+// --- Sélection de source : lecture, mémorisation, réévaluation (revue Fred
+// 2026.12). readSource(name) → données, ou null si la source ne fonctionne
+// pas à cet instant (dégradation propre, jamais d'exception).
+async function readSource(name) {
+  if (name === 'si') {
+    const r = await deps.stats().catch(() => null);
+    if (!Array.isArray(r) || !r.length) return null;
+    // Windows : perfmon cassé → compteurs d'octets à 0 (heuristique existante).
+    if (process.platform === 'win32' && r.every(s => !s.rx_bytes)) return null;
+    return r;
+  }
+  if (name === 'netadapter') {
+    const r = await deps.adapterStats().catch(() => null);
+    return r && r.length ? r : null;
+  }
+  if (name === 'netstat-ib') {
+    const r = await deps.netstatIB().catch(() => null);
+    return r && r.length ? r : null;
+  }
+  if (name === 'netstat-e') {
+    const r = await deps.netstatE().catch(() => null);
+    return r ? r : null;
+  }
+  return null;
+}
+
+// Changement de source → réinitialisation des compteurs de référence (revue
+// Fred 2026.12) : des compteurs différents ne sont pas comparables entre eux,
+// sans reset le premier débit après changement serait un pic artificiel. Le
+// latch txBrokenWin est aussi réinitialisé : état propre à la source précédente.
+function resetStatsCounters() {
+  prevBytes.clear();
+  prevNetstat = null;
+  txBrokenWin = false;
+}
+
+// Retourne { list, aggregate } : list = stats par interface (ou []) ;
+// aggregate = totaux netstat -e (repli ultime Windows, pas de nommage par
+// interface — les débits sont affectés à l'interface par défaut dans collect()).
+async function readStats() {
+  const chain = statsChain();
+  const now0 = Date.now();
+  // Source mémorisée encore valide → on l'utilise directement, sans re-sonder
+  // la source principale : c'est tout l'intérêt de la mémorisation (pas de
+  // re-parcours PowerShell/systeminformation à chaque tick).
+  const fresh = !!statsSourceName && (now0 - statsSourceAt) < statsMemoryMs;
+  const order = fresh
+    ? [statsSourceName].concat(chain.filter(n => n !== statsSourceName))
+    : chain;
+  for (const name of order) {
+    const r = await readSource(name);
+    if (r === null) continue;
+    if (statsSourceName !== name) {
+      if (statsSourceName) resetStatsCounters(); // changement de source → pas de pic
+      statsSourceName = name;
+      statsSourceAt = Date.now(); // la (re-)mémorisation démarre la fenêtre de validité
+      try { require('../logger').debug('network', 'source de stats :', name); } catch { /* logger pas dispo (test) */ }
+    } else if (!fresh) {
+      // Parcours après expiration, même source reconfirmée → fenêtre relancée
+      // (sinon on re-sonderait la chaîne complète à chaque tick).
+      statsSourceAt = Date.now();
+    }
+    return name === 'netstat-e' ? { list: [], aggregate: r } : { list: r, aggregate: null };
+  }
+  return { list: [], aggregate: null };
+}
+
 // Métadonnées réseau (interfaces + passerelle) — cadence medium. Entre deux
 // rafraîchissements, le snapshot réutilise les dernières données connues.
 async function meta() {
@@ -343,11 +439,15 @@ async function routesCached() {
 
 async function collect() {
   try {
-    const [stats0, metaData, routesData] = await Promise.all([
-      deps.stats().catch(() => []),
+    // Lecture des stats via la sélection de source mémorisée (revue Fred
+    // 2026.12) — readStats ne lève jamais, dégradation propre garantie.
+    const [statsRes, metaData, routesData] = await Promise.all([
+      readStats().catch(() => ({ list: [], aggregate: null })),
       meta(),
       routesCached()
     ]);
+    const stats0 = statsRes.list;
+    const ntAgg = statsRes.aggregate; // totaux netstat -e (repli ultime Windows)
     // WAN hors chemin critique (revue Fred 2026.12) : le snapshot n'attend
     // jamais Internet — il embarque la dernière valeur connue et déclenche un
     // rafraîchissement en arrière-plan. Une connexion lente ne retarde plus
@@ -355,30 +455,10 @@ async function collect() {
     if (wanEnabled) deps.wan().then(w => { if (w && w.ip) lastWan = w; }).catch(() => {});
     const wanData = lastWan || WAN_NULL;
     checkNetChange(stats0 || []);
-    // Source des stats par plateforme :
-    // - darwin : netstat -ib direct (si.networkStats cassé sur macOS 26)
-    // - win32  : si.networkStats, avec repli Get-NetAdapterStatistics si 0
-    // - linux  : si.networkStats
-    let stats = stats0 || [];
-    if (process.platform === 'darwin') {
-      const ib = await netstatIB();
-      if (ib && ib.length) {
-        stats = ib;
-        try {
-          const logger = require('../logger');
-          logger.debug('network', 'netstat -ib direct source:', ib.length, 'interface(s)');
-        } catch { /* logger pas dispo (test) */ }
-      }
-    } else if (process.platform === 'win32' && stats.length && stats.every(s => !s.rx_bytes)) {
-      const as = await windowsAdapterStats();
-      if (as && as.length) {
-        stats = as;
-        try {
-          const logger = require('../logger');
-          logger.debug('network', 'si.networkStats empty → Get-NetAdapterStatistics fallback:', as.length, 'adapter(s)');
-        } catch { /* logger pas dispo (test) */ }
-      }
-    }
+    // Les sources par plateforme sont choisies dans readStats() (chaîne +
+    // mémorisation + réévaluation de la source principale — revue Fred
+    // 2026.12) ; collect() ne fait que consommer le résultat.
+    const stats = stats0 || [];
     let anyMatched = false;
     const now = Date.now();
     const ifaceList = (metaData.ifaces || [])
@@ -415,9 +495,9 @@ async function collect() {
     // Repli tx Windows : compteur SentBytes cassé (latch txBrokenWin) — le
     // débit sortant vient de netstat -e (agrégé, affecté à l'interface par
     // défaut qui porte l'essentiel du trafic). Toutes les 2 s tant que cassé.
-    if (process.platform === 'win32' && txBrokenWin && now - lastNetstatAt > 2000) {
+    if (process.platform === 'win32' && txBrokenWin && !ntAgg && now - lastNetstatAt > 2000) {
       lastNetstatAt = now;
-      const nt = await netstatTotals();
+      const nt = await deps.netstatE().catch(() => null); // via deps : injectable (tests)
       if (nt) {
         const dt = prevNetstat ? (now - prevNetstat.at) / 1000 : 0;
         if (prevNetstat && dt > 0.5) {
@@ -433,6 +513,23 @@ async function collect() {
         }
         prevNetstat = { rx: nt.rx_bytes, tx: nt.tx_bytes, at: now };
       }
+    }
+    // Repli ultime Windows : netstat -e (totaux système, pas de nommage par
+    // interface) → débits affectés à l'interface par défaut. Les compteurs de
+    // référence ont été réinitialisés au changement de source (revue Fred
+    // 2026.12) : aucun pic artificiel.
+    if (ntAgg) {
+      const dt = prevNetstat ? (now - prevNetstat.at) / 1000 : 0;
+      if (prevNetstat && dt > 0.5) {
+        const drx = Math.max(0, (ntAgg.rx_bytes - prevNetstat.rx) / 1048576);
+        const dtx = Math.max(0, (ntAgg.tx_bytes - prevNetstat.tx) / 1048576);
+        const target = visible.find(i => i.isDefault) || visible[0];
+        if (target) {
+          target.rxMBs = Math.round(drx / dt * 10) / 10;
+          target.txMBs = Math.round(dtx / dt * 10) / 10;
+        }
+      }
+      prevNetstat = { rx: ntAgg.rx_bytes, tx: ntAgg.tx_bytes, at: now };
     }
     // Diagnostic (seulement si AUCUNE interface n'a pu être jointe, 1×/min) :
     // un réseau au repos (0 MB/s) n'est PAS une erreur de jointure.
@@ -471,4 +568,8 @@ module.exports = { collect, configure, matchStats, computeRates, parseAdapterSta
   // exports de test :
   getTiers: () => ({ ...tierMs }), _setDeps,
   _wan: wan,
-  _wanState: () => ({ fails: wanFails, nextTryIn: wanNextTryAt - Date.now(), enabled: wanEnabled }) };
+  _wanState: () => ({ fails: wanFails, nextTryIn: wanNextTryAt - Date.now(), enabled: wanEnabled }),
+  _readStats: readStats,
+  _statsChain: statsChain,
+  _statsSourceState: () => ({ name: statsSourceName, ageMs: Date.now() - statsSourceAt }),
+  _setStatsMemoryMs: (ms) => { if (Number.isFinite(ms) && ms > 0) statsMemoryMs = ms; } };
