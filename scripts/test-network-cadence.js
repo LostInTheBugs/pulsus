@@ -328,6 +328,99 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   global.fetch = realFetch;
   delete require.cache[require.resolve('../src/main/collectors/network')];
 
+  // ── 14. Aucun accès Internet → backoff sans ralentissement local ─────────
+  // (tableau Fred) : la résolution WAN échoue → collect() reste hors chemin
+  // critique, l'échec compte, la fenêtre de backoff empêche tout re-fetch.
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f14 = require('../src/main/collectors/network');
+  f14._setDeps({
+    stats: async () => [],
+    ifaces: async () => [OK_IFACE],
+    gateway: async () => OK_GW,
+    routes: async () => OK_ROUTES
+  });
+  let down14 = 0;
+  global.fetch = async () => { down14++; throw new Error('ENOTFOUND'); };
+  const t14 = Date.now();
+  const r14 = await f14.collect();
+  const el14 = Date.now() - t14;
+  t('Aucun accès Internet : collect() reste rapide (WAN hors chemin critique)',
+    el14 < 250 && r14.ok === true && r14.wan.ip === null);
+  await sleep(100); // le fetch en arrière-plan échoue → backoff posé
+  const st14 = f14._wanState();
+  t('Aucun accès Internet : échec compté, fenêtre de backoff ~30 s',
+    st14.fails === 1 && st14.nextTryIn > 25000 && st14.nextTryIn <= 30000);
+  const t14b = Date.now();
+  await f14.collect(); // backoff en cours → aucun nouvel essai sortant
+  t('Aucun accès Internet : pas de re-fetch pendant la fenêtre, collect() rapide',
+    down14 === 1 && Date.now() - t14b < 250);
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 15. Changement de profil → nouvelles cadences appliquées ─────────────
+  // (tableau Fred) : profil « lent » (gros tiers) → rien n'est re-lu ; puis
+  // passage en profil « temps réel » (1 s) → les tiers medium/slow échoient
+  // et les relectures reprennent, sans redémarrage du collecteur.
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f15 = require('../src/main/collectors/network');
+  let if15 = 0, rt15 = 0;
+  f15._setDeps({
+    stats: async () => [],
+    ifaces: async () => { if15++; return [OK_IFACE]; },
+    gateway: async () => OK_GW,
+    routes: async () => { rt15++; return OK_ROUTES; },
+    wan: async () => ({ ip: null })
+  });
+  f15.configure({ fast: 100000, medium: 100000, slow: 100000 }); // profil lent
+  await f15.collect();
+  t('Profil lent : tout lu une fois', if15 === 1 && rt15 === 1);
+  await f15.collect();
+  t('Profil lent : rien re-lu (tiers non échus)', if15 === 1 && rt15 === 1);
+  f15.configure({ fast: 1000, medium: 1000, slow: 1000 }); // profil temps réel
+  await sleep(1100);
+  await f15.collect();
+  t('Changement de profil : nouvelles cadences appliquées (medium+slow échus → relecture)',
+    if15 === 2 && rt15 === 2);
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 16. Changement de source réseau → aucun pic artificiel ───────────────
+  // (tableau Fred) : chaîne Windows si → netadapter → netstat-e. Quand 'si'
+  // cesse de répondre, la chaîne retombe sur 'netadapter' : les compteurs
+  // ne sont pas comparables → remise à zéro → premier débit après le
+  // changement à 0 (pas de pic depuis 500 → 900 MiB).
+  const realPlatform16 = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    delete require.cache[require.resolve('../src/main/collectors/network')];
+    const f16 = require('../src/main/collectors/network');
+    let si16 = [{ iface: 'eth0', rx_bytes: 500 * 1048576, tx_bytes: 200 * 1048576 }];
+    f16._setDeps({
+      stats: async () => si16,
+      adapterStats: async () => [{ iface: 'eth0', rx_bytes: 900 * 1048576, tx_bytes: 400 * 1048576 }],
+      ifaces: async () => [OK_IFACE],
+      gateway: async () => OK_GW,
+      routes: async () => OK_ROUTES,
+      wan: async () => ({ ip: null })
+    });
+    await f16.collect(); // source 'si', premier échantillon → débit 0
+    t('Changement de source : source initiale = si', f16._statsSourceState().name === 'si');
+    await sleep(650);
+    si16 = [{ iface: 'eth0', rx_bytes: 510 * 1048576, tx_bytes: 200 * 1048576 }]; // +10 MiB
+    const r16a = await f16.collect();
+    t('Changement de source : débit normal avant bascule (si fonctionnel)',
+      r16a.interfaces[0].rxMBs > 0 && r16a.interfaces[0].rxMBs < 100);
+    await sleep(650); // dt > 0,5 s : sinon computeRates renvoie 0 même sans reset
+    // 'si' tombe en panne → repli 'netadapter' (compteurs non comparables)
+    f16._setDeps({ stats: async () => null });
+    const r16b = await f16.collect();
+    t('Changement de source : repli sur netadapter', f16._statsSourceState().name === 'netadapter');
+    t('Changement de source : aucun pic artificiel (débit 0 après reset des compteurs)',
+      r16b.ok === true && r16b.interfaces[0].rxMBs === 0 && r16b.interfaces[0].txMBs === 0);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: realPlatform16, configurable: true });
+    delete require.cache[require.resolve('../src/main/collectors/network')];
+  }
+
   console.log(`\n${pass} pass, ${fail} fail`);
   fs.rmSync(fakeUserData, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);

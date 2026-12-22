@@ -162,6 +162,44 @@ const TIERS = vms.getTierMs(); // module frais : { fast: 1000, medium: 5000, slo
   t('inactif : vms vide, docker absent, nextMs = slow',
     r.ok && r.vms.length === 0 && r.docker.present === false && r.nextMs === TIERS.slow);
 
+  // ── 7. Docker installé mais sans conteneur actif → slow ──
+  // (tableau Fred : « Docker installé sans conteneur actif → Slow »)
+  siState = {
+    dockerInfo: { serverVersion: '24.0.7', containersRunning: 0, containers: 0 },
+    dockerAll: []
+  };
+  r = await vms.collect();
+  t('Docker installé sans conteneur actif : présent mais running 0',
+    r.ok && r.docker.present === true && r.docker.running === 0 && r.docker.containers.length === 0);
+  t('Docker installé sans conteneur actif → nextMs = slow', r.nextMs === TIERS.slow);
+
+  // ── 8. Arrêt de la dernière VM → retour en slow (transition) ──
+  // (tableau Fred : « Arrêt de la dernière VM → Retour en slow »)
+  setPlatform('win32');
+  execMap = {
+    'powershell -NoProfile -Command "Get-VM':
+      '[{"Name":"srv01","State":"Running","CPUUsage":8,"MemoryAssigned":1073741824,"Adapters":1}]'
+  };
+  siState = { dockerInfo: null, dockerAll: [] };
+  r = await vms.collect();
+  t('Transition : dernière VM active → medium',
+    r.ok && r.vms.length === 1 && r.nextMs === TIERS.medium);
+  // Arrêt de la dernière VM
+  execMap = {
+    'powershell -NoProfile -Command "Get-VM':
+      '[{"Name":"srv01","State":"Off","CPUUsage":0,"MemoryAssigned":0,"Adapters":0}]'
+  };
+  r = await vms.collect();
+  t('Arrêt de la dernière VM → retour en slow (VM toujours affichée)',
+    r.nextMs === TIERS.slow && r.vms.length === 1 && r.vms[0].state === 'off');
+  // Redémarrage → retour en medium
+  execMap = {
+    'powershell -NoProfile -Command "Get-VM':
+      '[{"Name":"srv01","State":"Running","CPUUsage":8,"MemoryAssigned":1073741824,"Adapters":1}]'
+  };
+  r = await vms.collect();
+  t('Redémarrage de la VM → retour en medium', r.nextMs === TIERS.medium);
+
   // ── Restauration ──
   require('child_process').exec = realExec;
   fs.readFileSync = realRead;
