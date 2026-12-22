@@ -52,6 +52,7 @@ async function load() {
   if (config.portable) $('#portable-hint').style.display = 'block';
   $('#checkUpdates').checked = config.checkUpdates !== false;
   $('#autoUpdate').checked = !!config.autoUpdate;
+  $('#wanEnabled').checked = config.wanEnabled !== false;
   $('#currentVersion').textContent = config.version || '—';
   // i18n : langue + étiquettes
   pulsusI18n.setLang(config.language || 'auto');
@@ -243,6 +244,7 @@ $('#save').addEventListener('click', async () => {
       language: $('#language').value,
       checkUpdates: $('#checkUpdates').checked,
       autoUpdate: $('#autoUpdate').checked,
+      wanEnabled: $('#wanEnabled').checked,
       modules
     });
     status.className = 'status ok';

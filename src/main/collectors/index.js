@@ -210,8 +210,9 @@ function setEnabled(modules) { enabled = modules; }
 // de chaque module selon son tier. Pur calcul — n'affecte ni les
 // communications ni le timer (le tick 1 s filtre déjà par m.interval), donc
 // applicable à chaud sans redémarrer quoi que ce soit.
-function applyProfile(profile, customIntervals) {
+function applyProfile(profile, customIntervals, opts) {
   const sec = perfProfiles.resolve(profile, customIntervals);
+  const o = opts && typeof opts === 'object' ? opts : {};
   for (const [name, m] of Object.entries(MODULES)) {
     const tier = TIER[name];
     if (tier && sec[tier]) m.interval = sec[tier] * 1000;
@@ -219,7 +220,10 @@ function applyProfile(profile, customIntervals) {
     // Hook optionnel : certains collecteurs (vms) gèrent leur cadence
     // adaptative et doivent connaître les intervalles résolus du profil.
     if (typeof m.collector.configure === 'function') {
-      m.collector.configure({ fast: sec.fast * 1000, medium: sec.medium * 1000, slow: sec.slow * 1000 });
+      m.collector.configure({
+        fast: sec.fast * 1000, medium: sec.medium * 1000, slow: sec.slow * 1000,
+        wanEnabled: o.wanEnabled // lu uniquement par network — ignoré ailleurs
+      });
     }
   }
 }

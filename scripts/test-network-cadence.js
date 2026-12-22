@@ -2,6 +2,10 @@
 // Cadences internes du collecteur network (audit perf 2026.12, lot E).
 // Tests purs : sources externes injectées via _setDeps — aucun appel système,
 // aucun appel réseau (wan stubbé), pas d'Electron.
+// Couvre aussi la revue Fred 2026.12 (points A/B) : WAN hors chemin critique,
+// source temporelle unique wanInfo.fetchedAt, temporisation progressive,
+// dédup, invalidation anticipée au changement de réseau, désactivation WAN,
+// et cache interfaces expirant au tier medium avec relecture anticipée.
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -63,12 +67,16 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   t('tick 1 : passerelle et routes du snapshot',
     snap.defaultGateway && snap.defaultGateway.iface === 'eth0'
     && snap.routes.length === 1 && snap.routes[0].dest === 'default');
+  t('tick 1 : WAN hors chemin critique — snapshot sans attente réseau',
+    snap.wan && snap.wan.ip === null); // 1er tick : aucune valeur connue encore
 
   // ── 2. Tick 2 (+300 ms) : seules les stats (fast) tournent ────────────────
   await sleep(300);
   snap = await network.collect();
   t('tick 2 (+300 ms) : stats re-appelées, métadonnées réutilisées',
     calls.stats === 2 && calls.ifaces === 1 && calls.gateway === 1 && calls.routes === 1);
+  t('tick 2 : valeur WAN du rafraîchissement en arrière-plan',
+    snap.wan && snap.wan.ip === '1.2.3.4'); // stub résolu entre-temps → embarquée
 
   // ── 3. Tick 3 (+1,3 s) : medium (1 s) échu, slow (2 s) pas encore ─────────
   await sleep(1000);
@@ -107,9 +115,10 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
     Object.values(cc).every(v => v === 0));
 
   // ── 7. Cache WAN 1 h : un seul fetch réel tant que l'IP ne change pas ─────
-  // Instance fraîche (state vierge) + fetch stubbé : prouve que wanFetchedAt
-  // est bien posé (bug détecté par l'instrumentation : jamais assigné →
-  // fetch sortant à chaque tick). Collecte réelle, réseau stubbé.
+  // Instance fraîche (state vierge) + fetch stubbé : prouve que la source
+  // temporelle unique wanInfo.fetchedAt est bien posée (le bug wanFetchedAt
+  // jamais assigné faisait fetcher à chaque tick) et que le rafraîchissement
+  // en arrière-plan ne re-fetch pas tant que le cache d'une heure est valide.
   delete require.cache[require.resolve('../src/main/collectors/network')];
   const fresh = require('../src/main/collectors/network');
   let fetches = 0;
@@ -121,11 +130,123 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
       : { ip: '203.0.113.7' } };
   };
   await fresh.collect();
+  await sleep(150); // le rafraîchissement en arrière-plan se termine (ipify + ip-api)
   const fetchesAfter1 = fetches;
   await fresh.collect();
+  await sleep(150);
   t('cache WAN 1 h : pas de 2e fetch si l\'IP est en cache',
-    fetchesAfter1 >= 1 && fetches === fetchesAfter1);
+    fetchesAfter1 === 2 && fetches === fetchesAfter1);
   global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 8. WAN hors chemin critique + dédup (revue Fred 2026.12, point A) ─────
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f8 = require('../src/main/collectors/network');
+  f8._setDeps({
+    stats: async () => [],
+    ifaces: async () => [OK_IFACE],
+    gateway: async () => OK_GW,
+    routes: async () => OK_ROUTES
+  });
+  let slowFetches = 0;
+  global.fetch = async () => { slowFetches++; await sleep(300); return { json: async () => ({ ip: '203.0.113.8' }) }; };
+  const t8 = Date.now();
+  await f8.collect();
+  t('WAN hors chemin critique : collect() n\'attend pas un réseau lent', Date.now() - t8 < 250);
+  const [w1, w2, w3] = await Promise.all([f8._wan(), f8._wan(), f8._wan()]);
+  t('WAN : appels simultanés → une seule chaîne de fetch (dédup)',
+    slowFetches === 2 && w1 === w2 && w2 === w3 && w1.ip === '203.0.113.8');
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 9. Changement de réseau → cache WAN invalidé avant 1 h ────────────────
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f9 = require('../src/main/collectors/network');
+  let ifaces9 = [OK_IFACE];
+  let fetch9 = 0;
+  f9._setDeps({
+    stats: async () => [],
+    ifaces: async () => ifaces9,
+    gateway: async () => OK_GW,
+    routes: async () => OK_ROUTES
+  });
+  global.fetch = async (url) => {
+    fetch9++;
+    return { json: async () => String(url).includes('ip-api')
+      ? { status: 'success', country: 'FR', city: 'Paris', isp: 'Test' }
+      : { ip: '203.0.113.20' } };
+  };
+  f9.configure({ medium: 1000 }); // tier medium rapide pour le test
+  await f9.collect();
+  await sleep(150);
+  t('WAN : résolution initiale (ipify + ip-api)', fetch9 === 2);
+  // Changement réseau : nouvelle interface VPN (tun0)
+  ifaces9 = [OK_IFACE, { iface: 'tun0', ifaceName: 'tun0', type: 'ethernet', ip4: '10.0.0.9', ip6: null, mac: 'cc:dd', speed: 1000, operstate: 'up' }];
+  await sleep(1100); // medium (1 s) écoulé
+  await f9.collect(); // meta() relit → changement détecté → wanInfo invalidée
+  await sleep(150);
+  t('changement de réseau : cache WAN invalidé (< 1 h) → re-fetch', fetch9 === 4);
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 10. Échec WAN → temporisation progressive ─────────────────────────────
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f10 = require('../src/main/collectors/network');
+  let downFetches = 0;
+  global.fetch = async () => { downFetches++; throw new Error('net down'); };
+  const rFail = await f10._wan();
+  t('WAN échec : forme null (aucune valeur en cache)', rFail.ip === null && rFail.country === null);
+  const st10 = f10._wanState();
+  t('WAN backoff : échec compté, fenêtre ~30 s', st10.fails === 1 && st10.nextTryIn > 25000 && st10.nextTryIn <= 30000);
+  await f10._wan(); // temporisation en cours → pas de nouvel appel
+  t('WAN backoff : pas de nouvel essai avant la fin de la fenêtre', downFetches === 1);
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 11. Désactivation de la détection WAN (paramètres) ────────────────────
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f11 = require('../src/main/collectors/network');
+  f11.configure({ wanEnabled: false });
+  let wan11 = 0;
+  global.fetch = async () => { wan11++; return { json: async () => ({ ip: '1.2.3.4' }) }; };
+  f11._setDeps({
+    stats: async () => [],
+    ifaces: async () => [OK_IFACE],
+    gateway: async () => OK_GW,
+    routes: async () => OK_ROUTES
+  });
+  const s11 = await f11.collect();
+  await sleep(100);
+  t('wanEnabled=false : aucune requête sortante, snapshot null', wan11 === 0 && s11.wan.ip === null);
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
+  // ── 12. Invalidation anticipée : interface avec trafic inconnue du cache ──
+  // (VPN, Docker, adaptateur USB… — le cache medium ne doit pas figer la vue)
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const f12 = require('../src/main/collectors/network');
+  f12.configure({ medium: 60000 }); // medium long : seul checkNetChange force une relecture
+  let ifaces12 = 0;
+  let stats12 = async () => [{ iface: 'eth0', rx_bytes: 1000, tx_bytes: 0 }];
+  f12._setDeps({
+    stats: async () => stats12(),
+    ifaces: async () => { ifaces12++; return [OK_IFACE]; },
+    gateway: async () => OK_GW,
+    routes: async () => OK_ROUTES,
+    wan: async () => ({ ip: null }) // pas de WAN réel ici
+  });
+  await f12.collect(); // meta mise en cache
+  await f12.collect(); // medium non écoulé → pas de relecture
+  t('checkNetChange : pas d\'invalidation intempestive (réseau stable)', ifaces12 === 1);
+  stats12 = async () => [ // nouvelle interface avec trafic (VPN) inconnue du cache
+    { iface: 'eth0', rx_bytes: 1000, tx_bytes: 0 },
+    { iface: 'wg0', rx_bytes: 5000, tx_bytes: 100 }
+  ];
+  await f12.collect(); // checkNetChange détecte wg0 → metaCache invalidée
+  await f12.collect(); // meta() relit (cache null)
+  t('checkNetChange : interface avec trafic → relecture anticipée', ifaces12 === 2);
+  await f12.collect(); // signature inchangée → pas de boucle
+  t('checkNetChange : pas de relecture en boucle (signature inchangée)', ifaces12 === 2);
   delete require.cache[require.resolve('../src/main/collectors/network')];
 
   console.log(`\n${pass} pass, ${fail} fail`);

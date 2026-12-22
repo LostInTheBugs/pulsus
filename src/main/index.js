@@ -495,7 +495,7 @@ function applyComm(cfg) {
 function applyMode(cfg) {
   applyComm(cfg);
   collectors.setEnabled(cfg.modules);
-  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals);
+  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals, { wanEnabled: cfg.wanEnabled });
   rebuildTrayMenu();
 }
 
@@ -524,7 +524,7 @@ slaveClient.onConfig(clean => {
   collectors.setEnabled(next.modules);
   // Le profil de perf n'est pas poussé par le maître (réglage local par
   // machine) — réappliquer la config locale est idempotent et cohérent.
-  collectors.applyProfile(next.perfProfile, next.customIntervals);
+  collectors.applyProfile(next.perfProfile, next.customIntervals, { wanEnabled: next.wanEnabled });
   logger.info('slave', 'remote config from master:', JSON.stringify(clean));
   // Refléter dans les fenêtres ouvertes (thème inchangé, mais modules…)
   for (const w of [widgetWin, settingsWin]) {
@@ -574,7 +574,7 @@ ipcMain.handle('config:set', (_e, patch) => {
   collectors.setEnabled(next.modules);
   // Cadence de collecte à chaud (audit perf 2026.12) — le profil ne touche
   // pas les communications : pas de redémarrage master/slave.
-  collectors.applyProfile(next.perfProfile, next.customIntervals);
+  collectors.applyProfile(next.perfProfile, next.customIntervals, { wanEnabled: next.wanEnabled });
   rebuildTrayMenu();
   applyAutoStart(next);
   updater.start(next, onUpdateAvailable); // toggle checkUpdates → relance/arrête le timer
@@ -666,7 +666,7 @@ app.whenReady().then(() => {
   const cfg = config.load();
   // Cadence de collecte selon le profil (audit perf 2026.12) — avant le
   // premier tick pour que la config soit effective immédiatement.
-  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals);
+  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals, { wanEnabled: cfg.wanEnabled });
   collectors.start(snap => {
     latestSnapshot = snap;
     history.record(snap.host && snap.host.hostname ? snap.host.hostname : 'local', snap);

@@ -4,8 +4,13 @@ const { exec } = require('child_process');
 const { promisify } = require('util');
 const execP = promisify(exec);
 
-let wanInfo = null;
-let wanFetchedAt = 0;
+let wanInfo = null;        // { ip, country, city, isp, fetchedAt } — source temporelle unique du cache 1 h
+let wanFails = 0;          // échecs consécutifs → temporisation progressive (30 s → 10 min max)
+let wanNextTryAt = 0;      // plus tôt la prochaine tentative (backoff après échec)
+let wanInFlight = null;    // une seule requête WAN simultanée (dédup)
+let wanEnabled = true;     // désactivable dans les paramètres (revue Fred 2026.12)
+let lastWan = null;        // dernière valeur WAN résolue par collect (snapshot non bloquant)
+let lastUnknownSig = '';   // signature des interfaces inconnues (garde anti-boucle checkNetChange)
 let lastJoinWarnAt = 0;
 let lastRawLogAt = 0;
 let prevBytes = new Map(); // clé iface -> { rx, tx, at } pour le calcul du débit
@@ -21,9 +26,11 @@ let txBrokenWin = false;   // SentBytes cassé (latch, Windows uniquement)
 //            → 10 s en profil normal ; réutilisées entre deux rafraîchissements
 //   slow   : table de routage → 60 s en profil normal (−96,7 % de lectures
 //            `ip -4 route` / `route print -4` quand la table ne bouge pas)
-//   cache  : IP publique + géo → 1 h (géographie réutilisée si l'IP ne change
-//            pas). En cas d'échec, les dernières métadonnées connues sont
-//            conservées plutôt que vidées.
+//   cache  : IP publique + géo → 1 h (source temporelle unique :
+//            wanInfo.fetchedAt ; géographie réutilisée si l'IP ne change
+//            pas). WAN hors chemin critique : le snapshot n'attend jamais
+//            Internet. Échec → temporisation progressive (30 s → 10 min max)
+//            et conservation de la dernière valeur connue.
 const DEFAULT_TIERS = { fast: 2000, medium: 10000, slow: 60000 }; // ≈ profil normal
 let tierMs = { ...DEFAULT_TIERS };
 let metaCache = null;   // { ifaces, defGw, at } — interfaces + passerelle (medium)
@@ -37,6 +44,9 @@ function configure(intervals) {
     const v = intervals[k];
     if (Number.isFinite(v) && v >= 1000) tierMs[k] = v;
   }
+  // Désactivation de la détection WAN (paramètres — revue Fred 2026.12) :
+  // plus aucune requête sortante pour l'IP publique.
+  if (typeof intervals.wanEnabled === 'boolean') wanEnabled = intervals.wanEnabled;
 }
 
 // Compteur d'appels système RÉELS (instrumentation lot E) : chaque incrément
@@ -81,38 +91,64 @@ async function routes() {
   }
 }
 
-// --- WAN IP + country (cached 1h) -------------------------------------------
+// --- WAN IP + country (cache 1 h — revue Fred 2026.12) ------------------------
+// - Source temporelle unique : wanInfo.fetchedAt (wanFetchedAt supprimée).
+// - Temporisation progressive en cas d'échec : 30 s → 1 min → 2 min → 10 min
+//   max, remise à zéro au succès. Sans ça, une coupure Internet représentait
+//   ~1 800 tentatives par heure.
+// - En cas d'échec, la dernière valeur connue est conservée (jamais null si
+//   on en a une).
+// - Une seule requête simultanée : wanInFlight (dédup).
+// - Changement de réseau → invalidation anticipée (voir meta() et
+//   checkNetChange()).
+const WAN_CACHE_MS = 3600000;    // 1 h
+const WAN_BACKOFF_BASE = 30000;  // 30 s
+const WAN_BACKOFF_MAX = 600000;  // 10 min
+const WAN_NULL = { ip: null, country: null, city: null, isp: null };
+
 async function wan() {
-  if (wanInfo && Date.now() - wanFetchedAt < 3600000) return wanInfo;
-  callCount.wan++; // résolution réelle (le cache 1 h est déjà passé ci-dessus)
-  try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 4000);
-    const ipRes = await fetch('https://api.ipify.org?format=json', { signal: ctrl.signal });
-    const { ip } = await ipRes.json();
-    let country = null, city = null, isp = null;
-    if (wanInfo && wanInfo.ip === ip) {
-      // IP publique inchangée : géographie réutilisée — pas de 2e appel
-      // ip-api (« au changement d'IP publique ou expiration »).
-      ({ country, city, isp } = wanInfo);
-    } else {
-      try {
-        const geoRes = await fetch(`http://ip-api.com/json/${ip}?fields=status,country,countryCode,city,isp`, { signal: ctrl.signal });
-        const geo = await geoRes.json();
-        if (geo.status === 'success') {
-          country = geo.country;
-          city = geo.city;
-          isp = geo.isp;
-        }
-      } catch { /* geo is best-effort */ }
+  if (!wanEnabled) return { ...WAN_NULL };
+  if (wanInfo && Date.now() - wanInfo.fetchedAt < WAN_CACHE_MS) return wanInfo;
+  if (Date.now() < wanNextTryAt) return wanInfo || { ...WAN_NULL }; // temporisation en cours
+  if (wanInFlight) return wanInFlight; // une requête à la fois
+  wanInFlight = (async () => {
+    callCount.wan++; // résolution effective (cache et temporisation déjà testés au-dessus)
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 4000);
+      const ipRes = await fetch('https://api.ipify.org?format=json', { signal: ctrl.signal });
+      const { ip } = await ipRes.json();
+      let country = null, city = null, isp = null;
+      if (wanInfo && wanInfo.ip === ip) {
+        // IP publique inchangée : géographie réutilisée — pas de 2e appel
+        // ip-api (« au changement d'IP publique ou expiration »).
+        ({ country, city, isp } = wanInfo);
+      } else {
+        try {
+          const geoRes = await fetch(`http://ip-api.com/json/${ip}?fields=status,country,countryCode,city,isp`, { signal: ctrl.signal });
+          const geo = await geoRes.json();
+          if (geo.status === 'success') {
+            country = geo.country;
+            city = geo.city;
+            isp = geo.isp;
+          }
+        } catch { /* geo is best-effort */ }
+      }
+      clearTimeout(t);
+      wanInfo = { ip, country, city, isp, fetchedAt: Date.now() };
+      wanFails = 0;
+      wanNextTryAt = 0;
+      return wanInfo;
+    } catch {
+      // Temporisation progressive : 30 s → 1 min → 2 min → 4 min → 8 min → 10 min max.
+      wanFails++;
+      wanNextTryAt = Date.now() + Math.min(WAN_BACKOFF_BASE * 2 ** (wanFails - 1), WAN_BACKOFF_MAX);
+      return wanInfo || { ...WAN_NULL }; // conservation de la dernière valeur connue
+    } finally {
+      wanInFlight = null;
     }
-    clearTimeout(t);
-    wanInfo = { ip, country, city, isp, fetchedAt: Date.now() };
-    wanFetchedAt = Date.now(); // ← manquait : le cache 1 h ne pouvait jamais frapper
-    return wanInfo;
-  } catch {
-    return wanInfo || { ip: null, country: null, city: null, isp: null };
-  }
+  })();
+  return wanInFlight;
 }
 
 // Jointure stats↔interfaces : sur Windows, si.networkStats() et
@@ -250,12 +286,48 @@ async function meta() {
   if (ifaces === null && defGw === null) {
     return metaCache || { ifaces: [], defGw: null, at: 0 };
   }
+  const prev = metaCache;
   metaCache = {
     ifaces: ifaces !== null ? ifaces : (metaCache ? metaCache.ifaces : []),
     defGw: defGw !== null ? defGw : (metaCache ? metaCache.defGw : null),
     at: Date.now()
   };
+  // Changement de réseau détecté (revue Fred 2026.12) : interfaces ou
+  // passerelle différentes → l'IP publique a probablement changé aussi →
+  // invalidation anticipée du cache WAN. La dernière valeur connue continue
+  // de s'afficher (via lastWan) jusqu'à l'arrivée de la nouvelle.
+  if (prev && (JSON.stringify(prev.ifaces) !== JSON.stringify(metaCache.ifaces)
+    || JSON.stringify(prev.defGw) !== JSON.stringify(metaCache.defGw))) {
+    wanInfo = null;
+    wanFails = 0;
+    wanNextTryAt = 0;
+  }
   return metaCache;
+}
+
+// Invalidation anticipée du cache interfaces (revue Fred 2026.12 — point B) :
+// les stats sont déjà lues à chaque tick rapide, elles servent de signal
+// gratuit — une interface avec trafic inconnue du cache (VPN, Docker,
+// adaptateur USB, virtualisation…) force une relecture au tick suivant au
+// lieu d'attendre le tier medium. Garde anti-boucle : on n'invalide que si le
+// signal a changé depuis la dernière invalidation (pas de relecture en boucle
+// si l'interface reste inconnue du cache — ex. bizarrerie de nommage).
+function checkNetChange(stats) {
+  if (!metaCache || !Array.isArray(stats) || !stats.length) return;
+  const norm = s => String(s || '').toLowerCase().replace(/[\s()#]+/g, '');
+  const known = new Set();
+  for (const i of metaCache.ifaces || []) {
+    known.add(norm(i.iface));
+    if (i.ifaceName) known.add(norm(i.ifaceName));
+  }
+  const unknown = stats
+    .filter(s => s.iface && ((s.rx_bytes || 0) + (s.tx_bytes || 0)) > 0 && !known.has(norm(s.iface)))
+    .map(s => norm(s.iface)).sort().join('|');
+  if (!unknown) { lastUnknownSig = ''; return; }
+  if (unknown !== lastUnknownSig) {
+    lastUnknownSig = unknown;
+    metaCache = null; // relecture au tick suivant (tier fast)
+  }
 }
 
 // Table de routage — cadence slow (60 s en profil normal). En cas d'échec,
@@ -271,12 +343,18 @@ async function routesCached() {
 
 async function collect() {
   try {
-    const [stats0, metaData, routesData, wanData] = await Promise.all([
+    const [stats0, metaData, routesData] = await Promise.all([
       deps.stats().catch(() => []),
       meta(),
-      routesCached(),
-      deps.wan()
+      routesCached()
     ]);
+    // WAN hors chemin critique (revue Fred 2026.12) : le snapshot n'attend
+    // jamais Internet — il embarque la dernière valeur connue et déclenche un
+    // rafraîchissement en arrière-plan. Une connexion lente ne retarde plus
+    // l'affichage du débit local.
+    if (wanEnabled) deps.wan().then(w => { if (w && w.ip) lastWan = w; }).catch(() => {});
+    const wanData = lastWan || WAN_NULL;
+    checkNetChange(stats0 || []);
     // Source des stats par plateforme :
     // - darwin : netstat -ib direct (si.networkStats cassé sur macOS 26)
     // - win32  : si.networkStats, avec repli Get-NetAdapterStatistics si 0
@@ -391,4 +469,6 @@ async function collect() {
 module.exports = { collect, configure, matchStats, computeRates, parseAdapterStats,
   parseNetstatTotals, parseNetstatIB, isUsefulIface, getCallCount, name: 'network',
   // exports de test :
-  getTiers: () => ({ ...tierMs }), _setDeps };
+  getTiers: () => ({ ...tierMs }), _setDeps,
+  _wan: wan,
+  _wanState: () => ({ fails: wanFails, nextTryIn: wanNextTryAt - Date.now(), enabled: wanEnabled }) };

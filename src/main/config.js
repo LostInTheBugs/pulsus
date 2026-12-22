@@ -23,6 +23,7 @@ const DEFAULTS = {
   historyMinutes: 30,   // fenêtre de l'historique en mémoire
   perfProfile: 'normal', // 'economy' | 'normal' | 'realtime' | 'battery' | 'custom'
   customIntervals: { fast: 2, medium: 10, slow: 60 }, // secondes — profil 'custom' uniquement
+  wanEnabled: true, // détection WAN (IP publique) — désactivable dans les paramètres (revue 2026.12)
   autoStart: false,     // démarrage au login (Windows/macOS/Linux)
   syncMode: 'push',     // maître ↔ esclave : 'push' | 'pull' | 'both'
   language: 'auto',     // 'auto' | 'fr' | 'en'
