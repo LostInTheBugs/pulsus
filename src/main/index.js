@@ -626,6 +626,8 @@ ipcMain.handle('history:get', () => {
   for (const k of keys) out[k] = history.series(host, k, cfg.historyMinutes);
   return { host, series: out, windowMs: (cfg.historyMinutes || 30) * 60 * 1000 };
 });
+// Stats d'exécution des collecteurs (durées, backoff) — lot B / mesure lot C.
+ipcMain.handle('perf:stats', () => collectors.getStats());
 // --- mises à jour ------------------------------------------------------------
 ipcMain.handle('update:check', () => updater.check());
 ipcMain.handle('update:last', () => updater.getLastCheck());

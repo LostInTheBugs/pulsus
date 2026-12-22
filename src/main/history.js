@@ -22,6 +22,13 @@ const path = require('path');
 const config = require('./config');
 
 const METRICS = ['cpu', 'cpuSpeed', 'mem', 'gpu', 'netRx', 'netTx', 'temp', 'batt'];
+// Modules dont la donnée déclenche un échantillon d'historique. Un snapshot
+// n'est enregistré que si au moins un d'entre eux a produit une DONNÉE NEUVE
+// (`at` récent) depuis le dernier échantillon — sinon un profil lent
+// (économie : tier fast = 5 s) pousse ~5 points identiques par mesure réelle :
+// courbes aplaties et buffer/greffe disque inutile.
+// (audit perf 2026.12, lot B — « historique échantillonné sur donnée neuve »)
+const DATA_MODULES = ['cpu', 'memory', 'network', 'gpu', 'sensors', 'battery'];
 const MAX_POINTS = 14400;     // garde-fou mémoire (~4 h @ 1 Hz — au-dessus du
                               // max UI 120 min ; ne mord qu'à une cadence très
                               // supérieure à 1 Hz)
@@ -30,6 +37,7 @@ const AGG_BUCKET_MS = 60000;      // mesures plus anciennes : moyenne par minute
 const SAVE_DEBOUNCE_MS = 15000;
 
 let buffers = new Map(); // host -> [sample]
+let lastFp = new Map(); // host -> empreinte des données du dernier échantillon (lot B)
 let saveTimer = null;
 
 function historyPath() {
@@ -146,10 +154,25 @@ function aggregateForWrite(buf, now) {
   return out;
 }
 
+// Empreinte de la fraîcheur des données d'un snapshot : horodatages `at` des
+// modules suivis. Deux snapshots avec la même empreinte = aucune collecte
+// nouvelle entre-temps (les ticks 1 s émettent le snapshot même sans données
+// neuves) → pas d'échantillon à enregistrer.
+function dataFingerprint(snap) {
+  const m = (snap && snap.modules) || {};
+  return DATA_MODULES.map(k => (m[k] && m[k].at) || 0).join('|');
+}
+
 // Enregistre un snapshot dans l'historique de l'hôte donné
 function record(host, snap) {
   try {
     if (!config.load().historyEnabled) return;
+    // Échantillonnage sur donnée neuve (lot B) : un tick sans collecte
+    // nouvelle ne produit pas de point — les courbes reflètent les données,
+    // pas la fréquence des ticks.
+    const fp = dataFingerprint(snap);
+    if (lastFp.get(host) === fp) return;
+    lastFp.set(host, fp);
     const now = Date.now();
     const s = sampleFrom(snap);
     let buf = buffers.get(host);
@@ -188,6 +211,6 @@ function last(host) {
 
 function hosts() { return [...buffers.keys()]; }
 
-function reset() { buffers.clear(); }
+function reset() { buffers.clear(); lastFp.clear(); }
 
-module.exports = { record, series, last, hosts, reset, sampleFrom, flush, historyPath };
+module.exports = { record, series, last, hosts, reset, sampleFrom, flush, historyPath, dataFingerprint, DATA_MODULES };

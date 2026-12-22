@@ -47,6 +47,16 @@ const MODULES = {
   llm: { collector: llm, interval: SLOW_MS, last: 0, data: null, busy: false, seq: 0 },
   vms: { collector: vms, interval: MEDIUM_MS, last: 0, data: null, busy: false, seq: 0 }
 };
+// Stats d'exécution par module (audit perf 2026.12 — « mesure du temps
+// d'exécution de chaque collecteur » + backoff des collecteurs en échec) :
+// lastMs = durée de la dernière exécution, avgMs = moyenne mobile (EWMA α=0.3),
+// failStreak = échecs/timeouts consécutifs, runs = exécutions depuis le départ.
+for (const m of Object.values(MODULES)) {
+  m.lastMs = null;
+  m.avgMs = null;
+  m.failStreak = 0;
+  m.runs = 0;
+}
 
 let osInfo = null;
 let timer = null;
@@ -54,6 +64,41 @@ let onSnapshot = null;
 let enabled = null;
 
 const MODULE_TIMEOUT_MS = 8000;
+
+// Backoff des collecteurs en échec (audit perf 2026.12 — « réduction
+// automatique de la fréquence des collecteurs régulièrement en échec ») :
+// 3 échecs consécutifs → cadence ×2, 6 → ×4, plafond BACKOFF_MAX_MS ;
+// reset au premier succès. Pur — testable sans collecte.
+const FAIL_THRESHOLD = 3;
+const BACKOFF_MAX_MS = 300000; // 5 min : un collecteur en échec persistent ne
+                               // doit jamais tomber sous 1 exéc / 5 min
+
+function backoffFactor(failStreak) {
+  if (failStreak < FAIL_THRESHOLD) return 1;
+  return 2 ** Math.min(Math.floor(failStreak / FAIL_THRESHOLD), 2);
+}
+
+function effectiveInterval(m) {
+  return Math.min(m.interval * backoffFactor(m.failStreak || 0), BACKOFF_MAX_MS);
+}
+
+// Met à jour les stats après une exécution (ok = collecteur réussi, timeout
+// ou erreur compris comme échec). Pur — testable.
+function recordRun(m, durMs, ok) {
+  m.runs = (m.runs || 0) + 1;
+  m.lastMs = durMs;
+  m.avgMs = m.avgMs == null ? durMs : Math.round(m.avgMs * 0.7 + durMs * 0.3);
+  const name = (m.collector && m.collector.name) || 'module';
+  if (ok) {
+    if (m.failStreak > 0) logger.debug('collectors', name, '→ succès, backoff reset');
+    m.failStreak = 0;
+  } else {
+    m.failStreak = (m.failStreak || 0) + 1;
+    if (backoffFactor(m.failStreak) !== backoffFactor(m.failStreak - 1)) {
+      logger.warn('collectors', `${name} : ${m.failStreak} échecs consécutifs — cadence ×${backoffFactor(m.failStreak)} (backoff)`);
+    }
+  }
+}
 
 function withTimeout(promise, ms) {
   let t;
@@ -76,20 +121,26 @@ async function tick() {
     // chaque seconde alors qu'un collecteur peut mettre jusqu'à 8 s — sans cette
     // garde, la réponse lente (ancienne) écrasait la réponse rapide (récente).
     if (m.busy) return;
-    if (now - m.last < m.interval) return;
+    if (now - m.last < effectiveInterval(m)) return;
     m.last = now;
     m.busy = true;
     const mySeq = ++m.seq; // seule l'exécution la plus récente peut écrire son résultat
     const startedAt = Date.now(); // horodatage individuel de la mesure
     try {
       const res = await withTimeout(m.collector.collect(), MODULE_TIMEOUT_MS);
+      const durMs = Date.now() - startedAt; // coût réel de la collecte (audit perf 2026.12)
+      recordRun(m, durMs, !!(res && res.ok));
       if (mySeq !== m.seq) return; // réponse périmée (une exécution plus récente a démarré) : écartée
-      m.data = (res && res.ok) ? { at: startedAt, ...res } : { at: startedAt, ok: false, error: res ? res.error : 'unknown' };
-      logger.debug('collectors', 'module', m.collector.name, '→', m.data.ok ? 'OK' : 'ERR ' + m.data.error);
+      m.data = (res && res.ok)
+        ? { at: startedAt, durationMs: durMs, ...res }
+        : { at: startedAt, durationMs: durMs, ok: false, error: res ? res.error : 'unknown' };
+      logger.debug('collectors', 'module', m.collector.name, '→', m.data.ok ? 'OK' : 'ERR ' + m.data.error, `(${durMs}ms)`);
     } catch (e) {
+      const durMs = Date.now() - startedAt; // timeout compris : la collecte a coûté durMs
+      recordRun(m, durMs, false);
       if (mySeq !== m.seq) return;
-      m.data = { at: startedAt, ok: false, error: String(e.message || e) };
-      logger.debug('collectors', 'module', m.collector.name, '→ TIMEOUT/ERR', String(e.message || e));
+      m.data = { at: startedAt, durationMs: durMs, ok: false, error: String(e.message || e) };
+      logger.debug('collectors', 'module', m.collector.name, '→ TIMEOUT/ERR', String(e.message || e), `(${durMs}ms)`);
     } finally {
       m.busy = false;
     }
@@ -147,4 +198,26 @@ function applyProfile(profile, customIntervals) {
   }
 }
 
-module.exports = { start, stop, setEnabled, tick, applyProfile, MODULES };
+// Stats d'exécution par module (IPC perf:stats, mesure lot C) : cadence de
+// base, cadence effective (backoff compris), durées, échecs consécutifs.
+function getStats() {
+  const out = {};
+  for (const [name, m] of Object.entries(MODULES)) {
+    out[name] = {
+      tier: TIER[name] || null,
+      intervalMs: m.interval,
+      effectiveMs: effectiveInterval(m),
+      lastMs: m.lastMs,
+      avgMs: m.avgMs,
+      runs: m.runs || 0,
+      failStreak: m.failStreak || 0,
+      busy: m.busy,
+      seq: m.seq
+    };
+  }
+  return out;
+}
+
+module.exports = { start, stop, setEnabled, tick, applyProfile, getStats, MODULES,
+  // exports de test (pur) :
+  backoffFactor, effectiveInterval, recordRun, FAIL_THRESHOLD, BACKOFF_MAX_MS };
