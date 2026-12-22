@@ -18,20 +18,18 @@ function run(cmd, timeoutMs = 3500) {
 
 // --------------------------------------------------------------- Docker ------
 async function dockerData() {
-  const [info, containers] = await Promise.all([
-    si.dockerInfo().catch(() => null),
-    // dockerAll = liste + stats CPU/mem/réseau par conteneur (dockerContainers
-    // seul ne renvoie plus les stats depuis systeminformation 5.x)
-    si.dockerAll().catch(() => [])
-  ]);
+  const info = await si.dockerInfo().catch(() => null);
   if (!info || !info.serverVersion) return { present: false };
-  return {
-    present: true,
-    version: String(info.serverVersion),
-    running: info.containersRunning || 0,
-    total: info.containers || 0,
-    images: info.images || 0,
-    containers: (containers || [])
+  const running = info.containersRunning || 0;
+  // dockerAll = liste + stats CPU/mem/réseau par conteneur : ~2 s mesurées
+  // (audit perf 2026.12). Réservé aux conteneurs ACTIFS — sans eux, on ne
+  // remonte que l'inventaire léger (dockerInfo), et la cadence du module
+  // reste au tier slow (computeNextMs). dockerContainers seul ne renvoie
+  // plus les stats depuis systeminformation 5.x — d'où dockerAll.
+  let containers = [];
+  if (running > 0) {
+    containers = await si.dockerAll().catch(() => []);
+    containers = (containers || [])
       .filter(c => c.state === 'running')
       .map(c => ({
         name: c.name,
@@ -41,7 +39,15 @@ async function dockerData() {
         // systeminformation 5.x renomme tx → wx ; on accepte les deux
         tx: c.netIO ? (c.netIO.tx != null ? c.netIO.tx : c.netIO.wx) : null
       }))
-      .slice(0, 12)
+      .slice(0, 12);
+  }
+  return {
+    present: true,
+    version: String(info.serverVersion),
+    running,
+    total: info.containers || 0,
+    images: info.images || 0,
+    containers
   };
 }
 
@@ -187,10 +193,50 @@ function prettyHypervisor(h) {
   return map[h.toLowerCase()] || h;
 }
 
+// Cadence adaptative par technologie (audit perf 2026.12 — « introduire une
+// cadence adaptative par technologie ») : toute activité de virtualisation
+// (conteneur Docker ou VM en cours) → tier medium ; sinon → tier slow.
+// La détection de l'hyperviseur hôte, elle, est mise en cache 30 min
+// (« démarrage puis toutes les 30 min »). Pur — testable.
+function computeNextMs(state, tiers) {
+  const active = Boolean(
+    (state.docker && state.docker.running > 0) ||
+    (state.hv && state.hv.length > 0) ||
+    (state.vmware && state.vmware.running > 0) ||
+    (state.vbox && state.vbox.length > 0) ||
+    (state.qemu && state.qemu.length > 0)
+  );
+  return active ? tiers.medium : tiers.slow;
+}
+
+// Intervalles du profil courant, fournis par collectors.applyProfile via
+// configure() — le collecteur ne les connaît pas autrement. Valeurs par
+// défaut ≈ profil 'realtime' (le premier tick précède tout applyProfile).
+const HYPERVISOR_TTL_MS = 30 * 60 * 1000;
+let tierMs = { fast: 1000, medium: 5000, slow: 30000 };
+let hypervisorCache = null; // { at, value }
+
+function configure(intervals) {
+  if (!intervals || typeof intervals !== 'object') return;
+  for (const k of ['fast', 'medium', 'slow']) {
+    const v = intervals[k];
+    if (Number.isFinite(v) && v >= 1000) tierMs[k] = v;
+  }
+}
+
+async function hypervisorCached() {
+  if (hypervisorCache && Date.now() - hypervisorCache.at < HYPERVISOR_TTL_MS) {
+    return hypervisorCache.value;
+  }
+  const value = await detectHypervisor();
+  hypervisorCache = { at: Date.now(), value };
+  return value;
+}
+
 async function collect() {
   try {
     const [virt, docker, hv, vw, vb, q] = await Promise.all([
-      detectHypervisor(),
+      hypervisorCached(),
       dockerData(),
       hyperv(),
       vmware(),
@@ -208,11 +254,16 @@ async function collect() {
       ok: true,
       hypervisor: prettyHypervisor(virt.hypervisor),
       docker,
-      vms
+      vms,
+      // Prochaine échéance proposée au scheduler (collectors tick) :
+      // medium si activité de virtualisation, slow sinon.
+      nextMs: computeNextMs({ docker, hv, vw, vb, q }, tierMs)
     };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
 }
 
-module.exports = { name: 'vms', collect };
+module.exports = { name: 'vms', collect, configure, computeNextMs,
+  // exports de test :
+  HYPERVISOR_TTL_MS, getTierMs: () => ({ ...tierMs }) };

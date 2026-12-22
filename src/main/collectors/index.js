@@ -31,8 +31,12 @@ const SLOW_MS = 60000;  // connectivity, llm
 // ci-dessous sont ceux du profil 'normal' et servent de valeurs initiales.
 const TIER = {
   cpu: 'fast', memory: 'fast', network: 'fast', gpu: 'fast',
-  disks: 'medium', battery: 'medium', sensors: 'medium', vms: 'medium',
-  connectivity: 'slow', llm: 'slow'
+  disks: 'medium', battery: 'medium', sensors: 'medium',
+  // vms en tier slow (audit perf 2026.12) : la détection virtualisation est
+  // chère (dockerAll ~2 s, PowerShell/WMIC sous Windows). Le module gère en
+  // plus une cadence adaptative — medium si activité de virtualisation —
+  // via res.nextMs (voir ADAPTIVE_*).
+  connectivity: 'slow', llm: 'slow', vms: 'slow'
 };
 
 const MODULES = {
@@ -45,7 +49,7 @@ const MODULES = {
   sensors: { collector: sensors, interval: MEDIUM_MS, last: 0, data: null, busy: false, seq: 0 },
   connectivity: { collector: connectivity, interval: SLOW_MS, last: 0, data: null, busy: false, seq: 0 },
   llm: { collector: llm, interval: SLOW_MS, last: 0, data: null, busy: false, seq: 0 },
-  vms: { collector: vms, interval: MEDIUM_MS, last: 0, data: null, busy: false, seq: 0 }
+  vms: { collector: vms, interval: SLOW_MS, last: 0, data: null, busy: false, seq: 0 }
 };
 // Stats d'exécution par module (audit perf 2026.12 — « mesure du temps
 // d'exécution de chaque collecteur » + backoff des collecteurs en échec) :
@@ -73,13 +77,22 @@ const FAIL_THRESHOLD = 3;
 const BACKOFF_MAX_MS = 300000; // 5 min : un collecteur en échec persistent ne
                                // doit jamais tomber sous 1 exéc / 5 min
 
+// Cadence adaptative par technologie (audit perf 2026.12) : un collecteur
+// peut proposer sa prochaine échéance via `nextMs` dans son payload — vms
+// passe en medium si activité de virtualisation (conteneurs/VM actives),
+// slow sinon. Borné pour ne jamais dévier excessivement du profil ; le
+// backoff des échecs se applique par-dessus. Pur calcul — testable.
+const ADAPTIVE_MIN_MS = 1000;
+const ADAPTIVE_MAX_MS = 3600000; // 1 h
+
 function backoffFactor(failStreak) {
   if (failStreak < FAIL_THRESHOLD) return 1;
   return 2 ** Math.min(Math.floor(failStreak / FAIL_THRESHOLD), 2);
 }
 
 function effectiveInterval(m) {
-  return Math.min(m.interval * backoffFactor(m.failStreak || 0), BACKOFF_MAX_MS);
+  const base = m.adaptiveMs || m.interval;
+  return Math.min(base * backoffFactor(m.failStreak || 0), BACKOFF_MAX_MS);
 }
 
 // Met à jour les stats après une exécution (ok = collecteur réussi, timeout
@@ -113,7 +126,7 @@ async function staticInfo() {
   return osInfo;
 }
 
-async function tick() {
+async function tick(force) {
   const now = Date.now();
   await Promise.allSettled(Object.values(MODULES).map(async m => {
     if (!enabled[m.collector.name]) { m.data = null; return; }
@@ -121,7 +134,9 @@ async function tick() {
     // chaque seconde alors qu'un collecteur peut mettre jusqu'à 8 s — sans cette
     // garde, la réponse lente (ancienne) écrasait la réponse rapide (récente).
     if (m.busy) return;
-    if (now - m.last < effectiveInterval(m)) return;
+    // `force` : rafraîchissement manuel (IPC sysinfo:refresh) — « actualisation
+    // manuelle → immédiate », la garde de cadence est ignorée.
+    if (!force && now - m.last < effectiveInterval(m)) return;
     m.last = now;
     m.busy = true;
     const mySeq = ++m.seq; // seule l'exécution la plus récente peut écrire son résultat
@@ -130,6 +145,11 @@ async function tick() {
       const res = await withTimeout(m.collector.collect(), MODULE_TIMEOUT_MS);
       const durMs = Date.now() - startedAt; // coût réel de la collecte (audit perf 2026.12)
       recordRun(m, durMs, !!(res && res.ok));
+      // Cadence adaptative : le collecteur peut proposer sa prochaine échéance
+      // (res.nextMs). Absente/invalide/échec → retour à la cadence du tier.
+      m.adaptiveMs = (res && res.ok && typeof res.nextMs === 'number' && res.nextMs >= ADAPTIVE_MIN_MS)
+        ? Math.min(res.nextMs, ADAPTIVE_MAX_MS)
+        : null;
       if (mySeq !== m.seq) return; // réponse périmée (une exécution plus récente a démarré) : écartée
       m.data = (res && res.ok)
         ? { at: startedAt, durationMs: durMs, ...res }
@@ -195,6 +215,12 @@ function applyProfile(profile, customIntervals) {
   for (const [name, m] of Object.entries(MODULES)) {
     const tier = TIER[name];
     if (tier && sec[tier]) m.interval = sec[tier] * 1000;
+    m.adaptiveMs = null; // changement de profil : la nouvelle cadence s'applique immédiatement
+    // Hook optionnel : certains collecteurs (vms) gèrent leur cadence
+    // adaptative et doivent connaître les intervalles résolus du profil.
+    if (typeof m.collector.configure === 'function') {
+      m.collector.configure({ fast: sec.fast * 1000, medium: sec.medium * 1000, slow: sec.slow * 1000 });
+    }
   }
 }
 
@@ -206,6 +232,7 @@ function getStats() {
     out[name] = {
       tier: TIER[name] || null,
       intervalMs: m.interval,
+      adaptiveMs: m.adaptiveMs || null,
       effectiveMs: effectiveInterval(m),
       lastMs: m.lastMs,
       avgMs: m.avgMs,

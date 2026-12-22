@@ -615,7 +615,9 @@ ipcMain.handle('auth:regenerate', () => {
 });
 ipcMain.handle('open:settings', () => openSettings());
 ipcMain.handle('sysinfo:refresh', async () => {
-  await collectors.tick();
+  // `force` : actualisation manuelle → immédiate, la garde de cadence des
+  // modules medium/slow (dont vms) est ignorée (audit perf 2026.12).
+  await collectors.tick(true);
   return latestSnapshot;
 });
 ipcMain.handle('history:get', () => {

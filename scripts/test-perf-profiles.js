@@ -48,10 +48,10 @@ const M = collectors.MODULES;
 collectors.applyProfile('economy');
 t('economy: fast (cpu/mem/network/gpu) = 5 s',
   M.cpu.interval === 5000 && M.memory.interval === 5000 && M.network.interval === 5000 && M.gpu.interval === 5000);
-t('economy: medium (disks/battery/sensors/vms) = 30 s',
-  M.disks.interval === 30000 && M.battery.interval === 30000 && M.sensors.interval === 30000 && M.vms.interval === 30000);
-t('economy: slow (connectivity/llm) = 120 s',
-  M.connectivity.interval === 120000 && M.llm.interval === 120000);
+t('economy: medium (disks/battery/sensors) = 30 s',
+  M.disks.interval === 30000 && M.battery.interval === 30000 && M.sensors.interval === 30000);
+t('economy: slow (connectivity/llm/vms) = 120 s',
+  M.connectivity.interval === 120000 && M.llm.interval === 120000 && M.vms.interval === 120000);
 
 collectors.applyProfile('realtime');
 t('realtime: tous les modules ∈ {1,5,30} s (aucun tier oublié)',
