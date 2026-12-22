@@ -99,6 +99,35 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   t('panne : tentatives réitérées aux ticks suivants (pas de cache figé)',
     calls.ifaces >= 4 && calls.routes >= 3);
 
+  // ── 6. Compteurs d'appels réels : à zéro quand les deps sont injectées ────
+  const cc = network.getCallCount();
+  t('getCallCount : clés présentes',
+    ['stats', 'ifaces', 'gateway', 'routes', 'wan', 'netstat'].every(k => k in cc));
+  t('getCallCount : à zéro avec deps injectées (aucun appel système réel)',
+    Object.values(cc).every(v => v === 0));
+
+  // ── 7. Cache WAN 1 h : un seul fetch réel tant que l'IP ne change pas ─────
+  // Instance fraîche (state vierge) + fetch stubbé : prouve que wanFetchedAt
+  // est bien posé (bug détecté par l'instrumentation : jamais assigné →
+  // fetch sortant à chaque tick). Collecte réelle, réseau stubbé.
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+  const fresh = require('../src/main/collectors/network');
+  let fetches = 0;
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    fetches++;
+    return { json: async () => String(url).includes('ip-api')
+      ? { status: 'success', country: 'FR', city: 'Paris', isp: 'Test' }
+      : { ip: '203.0.113.7' } };
+  };
+  await fresh.collect();
+  const fetchesAfter1 = fetches;
+  await fresh.collect();
+  t('cache WAN 1 h : pas de 2e fetch si l\'IP est en cache',
+    fetchesAfter1 >= 1 && fetches === fetchesAfter1);
+  global.fetch = realFetch;
+  delete require.cache[require.resolve('../src/main/collectors/network')];
+
   console.log(`\n${pass} pass, ${fail} fail`);
   fs.rmSync(fakeUserData, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);

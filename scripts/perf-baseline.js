@@ -22,6 +22,7 @@ require.cache[require.resolve('electron')] = {
 };
 
 const collectors = require('../src/main/collectors');
+const network = require('../src/main/collectors/network');
 const history = require('../src/main/history');
 
 const DURATION_S = Math.max(10, Number(process.argv[2]) || 60);
@@ -71,6 +72,7 @@ async function phase2(profile) {
     hostname = (snap.host && snap.host.hostname) || 'local';
     history.record(hostname, snap);
   }, allEnabled());
+  const nc0 = network.getCallCount();
   const cpu0 = process.cpuUsage();
   const rss0 = process.memoryUsage().rss;
   const t0 = Date.now();
@@ -96,7 +98,18 @@ async function phase2(profile) {
   const slow = Object.entries(after).filter(([, s]) => s.avgMs != null && s.avgMs >= 100)
     .map(([k, s]) => `${k} avg=${fmt(s.avgMs, 0)}ms`);
   if (slow.length) console.log('collecteurs lents (avg ≥ 100 ms) : ' + slow.join(', '));
-  return { profile, wall, cpuMs, cpuPct, rss1, snapshots, samples, runs };
+  // Appels internes network (lot E) : preuve chiffrée de la réduction.
+  // « ancien code » = une lecture par exécution network (routes/passerelle/
+  // interfaces relues à chaque tick — comportement d'avant lot E).
+  const nc1 = network.getCallCount();
+  const dc = {};
+  for (const k of Object.keys(nc1)) dc[k] = nc1[k] - (nc0[k] || 0);
+  const perH = v => Math.round(v * 3600000 / wall);
+  const red = runs.network > 0 ? Math.round((1 - dc.routes / runs.network) * 1000) / 10 : 0;
+  console.log(`appels internes network : stats=${dc.stats} ifaces=${dc.ifaces} gateway=${dc.gateway} routes=${dc.routes} wan=${dc.wan} netstat=${dc.netstat}`);
+  console.log(`   routes : ${dc.routes} lecture(s)/${Math.round(wall / 1000)} s = ${perH(dc.routes)}/h — ancien code : ${runs.network}/${Math.round(wall / 1000)} s = ${perH(runs.network)}/h (−${red} %)`);
+  console.log(`   passerelle : ${dc.gateway}/${Math.round(wall / 1000)} s = ${perH(dc.gateway)}/h — ancien code : ${perH(runs.network)}/h ; interfaces : ${dc.ifaces} (ancien code : cache permanent, IP jamais re-lues)`);
+  return { profile, wall, cpuMs, cpuPct, rss1, snapshots, samples, runs, netCalls: dc };
 }
 
 async function phase3() {

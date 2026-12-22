@@ -39,16 +39,22 @@ function configure(intervals) {
   }
 }
 
+// Compteur d'appels système RÉELS (instrumentation lot E) : chaque incrément
+// correspond à une opération qui touche le système ou le réseau. Les tests
+// purs remplacent les deps (_setDeps) → les compteurs restent à zéro.
+const callCount = { stats: 0, ifaces: 0, gateway: 0, routes: 0, wan: 0, netstat: 0 };
+
 // Sources externes injectables (test) : le harnais les remplace pour compter
 // les appels réels sans dépendre du système ni du réseau.
 const deps = {
-  stats: () => si.networkStats(),
-  ifaces: () => si.networkInterfaces(),
-  gateway: () => si.networkGatewayDefault(),
-  routes: () => routes(),
-  wan: () => wan()
+  stats: () => { callCount.stats++; return si.networkStats(); },
+  ifaces: () => { callCount.ifaces++; return si.networkInterfaces(); },
+  gateway: () => { callCount.gateway++; return si.networkGatewayDefault(); },
+  routes: () => { callCount.routes++; return routes(); },
+  wan: () => wan() // wan() a son cache 1 h interne : on compte le fetch réel
 };
 function _setDeps(over) { Object.assign(deps, over); }
+function getCallCount() { return { ...callCount }; }
 
 // --- Routes (best-effort, per-OS) -------------------------------------------
 async function routes() {
@@ -78,6 +84,7 @@ async function routes() {
 // --- WAN IP + country (cached 1h) -------------------------------------------
 async function wan() {
   if (wanInfo && Date.now() - wanFetchedAt < 3600000) return wanInfo;
+  callCount.wan++; // résolution réelle (le cache 1 h est déjà passé ci-dessus)
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 4000);
@@ -101,6 +108,7 @@ async function wan() {
     }
     clearTimeout(t);
     wanInfo = { ip, country, city, isp, fetchedAt: Date.now() };
+    wanFetchedAt = Date.now(); // ← manquait : le cache 1 h ne pouvait jamais frapper
     return wanInfo;
   } catch {
     return wanInfo || { ip: null, country: null, city: null, isp: null };
@@ -173,6 +181,7 @@ function parseNetstatTotals(stdout) {
 }
 
 async function netstatTotals() {
+  callCount.netstat++; // repli subprocess : netstat -e
   try {
     const { exec } = require('child_process');
     const { promisify } = require('util');
@@ -216,6 +225,7 @@ function parseNetstatIB(stdout) {
 }
 
 async function netstatIB() {
+  callCount.netstat++; // repli subprocess : netstat -ib (macOS 26)
   try {
     const { exec } = require('child_process');
     const { promisify } = require('util');
@@ -379,6 +389,6 @@ async function collect() {
 }
 
 module.exports = { collect, configure, matchStats, computeRates, parseAdapterStats,
-  parseNetstatTotals, parseNetstatIB, isUsefulIface, name: 'network',
+  parseNetstatTotals, parseNetstatIB, isUsefulIface, getCallCount, name: 'network',
   // exports de test :
   getTiers: () => ({ ...tierMs }), _setDeps };
