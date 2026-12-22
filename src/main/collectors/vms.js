@@ -198,10 +198,19 @@ function prettyHypervisor(h) {
 // (conteneur Docker ou VM en cours) → tier medium ; sinon → tier slow.
 // La détection de l'hyperviseur hôte, elle, est mise en cache 30 min
 // (« démarrage puis toutes les 30 min »). Pur — testable.
+
+// États Hyper-V actifs (revue Fred 2026.12) : Get-VM renvoie l'inventaire
+// complet, VM arrêtées incluses (off/saved/paused) — seules ces états
+// comptent comme activité de virtualisation. Les VM arrêtées restent
+// affichées par collect() (l'état est normalisé en minuscules à la collecte).
+const HV_ACTIVE_STATES = ['running', 'starting', 'resuming'];
+
 function computeNextMs(state, tiers) {
+  const hvActive = Array.isArray(state.hv) &&
+    state.hv.some(vm => HV_ACTIVE_STATES.includes(String((vm && vm.state) || '').toLowerCase()));
   const active = Boolean(
     (state.docker && state.docker.running > 0) ||
-    (state.hv && state.hv.length > 0) ||
+    hvActive ||
     (state.vmware && state.vmware.running > 0) ||
     (state.vbox && state.vbox.length > 0) ||
     (state.qemu && state.qemu.length > 0)

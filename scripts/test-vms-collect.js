@@ -126,18 +126,33 @@ const TIERS = vms.getTierMs(); // module frais : { fast: 1000, medium: 5000, slo
     r.docker.containers[0].tx === 20 && r.docker.containers[0].rx === 10);
   t('Docker : nextMs = medium', r.nextMs === TIERS.medium);
 
-  // ── 5. Hyper-V actif (windows) ──
+  // ── 5. Hyper-V : inventaire mixte — 1 active + 1 arrêtée (windows) ──
   setPlatform('win32');
   execMap = {
     'powershell -NoProfile -Command "Get-VM':
-      '[{"Name":"vm1","State":"Running","CPUUsage":12,"MemoryAssigned":2147483648,"Adapters":1}]'
+      '[{"Name":"vm1","State":"Running","CPUUsage":12,"MemoryAssigned":2147483648,"Adapters":1},' +
+      '{"Name":"vm-off","State":"Off","CPUUsage":0,"MemoryAssigned":0,"Adapters":0}]'
   };
   siState = { dockerInfo: null, dockerAll: [] };
   r = await vms.collect();
   t('Hyper-V : VM détectée (engine/nom/state minuscule)',
-    r.ok && r.vms.length === 1 && r.vms[0].engine === 'Hyper-V' &&
+    r.ok && r.vms.length === 2 && r.vms[0].engine === 'Hyper-V' &&
     r.vms[0].name === 'vm1' && r.vms[0].state === 'running');
-  t('Hyper-V : nextMs = medium', r.nextMs === TIERS.medium);
+  t('Hyper-V : VM arrêtée toujours affichée (revue Fred 2026.12)',
+    r.vms[1].name === 'vm-off' && r.vms[1].state === 'off');
+  t('Hyper-V : 1 VM active → nextMs = medium', r.nextMs === TIERS.medium);
+
+  // ── 5bis. Hyper-V : uniquement des VM arrêtées → slow, affichage conservé ──
+  execMap = {
+    'powershell -NoProfile -Command "Get-VM':
+      '[{"Name":"vm1","State":"Off","CPUUsage":0,"MemoryAssigned":0,"Adapters":0},' +
+      '{"Name":"vm2","State":"Saved","CPUUsage":0,"MemoryAssigned":0,"Adapters":0}]'
+  };
+  r = await vms.collect();
+  t('Hyper-V : VMs arrêtées affichées (off + saved)',
+    r.ok && r.vms.length === 2 && r.vms[0].state === 'off' && r.vms[1].state === 'saved');
+  t('Hyper-V : VMs arrêtées seules → nextMs = slow — RÉGRESSION inventaire',
+    r.nextMs === TIERS.slow);
 
   // ── 6. Tout inactif → slow ──
   setPlatform('linux');

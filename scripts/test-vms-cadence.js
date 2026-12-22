@@ -33,6 +33,19 @@ t('docker avec conteneurs actifs → medium',
   vms.computeNextMs({ ...idle, docker: { present: true, running: 2 } }, TIERS) === 5000);
 t('Hyper-V avec VM active → medium',
   vms.computeNextMs({ ...idle, hv: [{ name: 'vm1', state: 'running' }] }, TIERS) === 5000);
+// Revue Fred 2026.12 : Get-VM liste l'inventaire complet, VM arrêtées incluses.
+t('Hyper-V VM arrêtée (off) → slow',
+  vms.computeNextMs({ ...idle, hv: [{ name: 'vm1', state: 'off' }] }, TIERS) === 30000);
+t('Hyper-V VM saved/paused → slow',
+  vms.computeNextMs({ ...idle, hv: [{ state: 'saved' }, { state: 'paused' }] }, TIERS) === 30000);
+t('Hyper-V VM starting/resuming → medium',
+  vms.computeNextMs({ ...idle, hv: [{ state: 'starting' }, { state: 'resuming' }] }, TIERS) === 5000);
+t('Hyper-V inventaire mixte (off + running) → medium',
+  vms.computeNextMs({ ...idle, hv: [{ state: 'off' }, { state: 'running' }] }, TIERS) === 5000);
+t('Hyper-V état en majuscules (Running) → medium',
+  vms.computeNextMs({ ...idle, hv: [{ state: 'Running' }] }, TIERS) === 5000);
+t('Hyper-V VM sans état → slow (défensif)',
+  vms.computeNextMs({ ...idle, hv: [{ name: 'a' }] }, TIERS) === 30000);
 t('VMware avec VM active → medium',
   vms.computeNextMs({ ...idle, vmware: { running: 1, memory: 0 } }, TIERS) === 5000);
 t('VirtualBox avec VM active → medium',
