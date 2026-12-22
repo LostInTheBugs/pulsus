@@ -18,8 +18,10 @@ const fs = require('fs');
 
 // ── Stubs posés AVANT le require de vms (il déstructure exec au chargement) ──
 let execMap = {}; // préfixe de commande → sortie simulée ; défaut : ''
+const capturedCmds = []; // commandes complètes reçues (contrats PowerShell)
 const realExec = require('child_process').exec;
 require('child_process').exec = function (cmd, opts, cb) {
+  capturedCmds.push(String(cmd));
   if (typeof opts === 'function') { cb = opts; opts = {}; }
   for (const [prefix, out] of Object.entries(execMap)) {
     if (String(cmd).startsWith(prefix)) { setTimeout(() => cb(null, out, ''), 0); return; }
@@ -199,6 +201,36 @@ const TIERS = vms.getTierMs(); // module frais : { fast: 1000, medium: 5000, slo
   };
   r = await vms.collect();
   t('Redémarrage de la VM → retour en medium', r.nextMs === TIERS.medium);
+
+  // ── 9. Contrat PowerShell : State forcé en chaîne (revue Fred 2026.12) ──
+  // Get-VM | ConvertTo-Json peut sérialiser l'énumération VMState en
+  // numérique ({"State":1}) selon les versions de PowerShell — les états
+  // textuels ne couvriraient alors jamais la comparaison. La commande force
+  // .ToString() : le contrat PowerShell → JavaScript est toujours textuel.
+  setPlatform('win32');
+  execMap = {
+    'powershell -NoProfile -Command "Get-VM':
+      '[{"Name":"srv01","State":"Running","CPUUsage":8,"MemoryAssigned":1073741824,"Adapters":1}]'
+  };
+  siState = { dockerInfo: null, dockerAll: [] };
+  capturedCmds.length = 0;
+  r = await vms.collect();
+  const hvCmd = capturedCmds.find(c => c.startsWith('powershell -NoProfile -Command "Get-VM'));
+  t('Contrat PowerShell : Get-VM force State en chaîne (propriété calculée .ToString())',
+    !!hvCmd && hvCmd.includes('.ToString()') && hvCmd.includes("@{n='State'"));
+  t('Contrat PowerShell : sélection nue Name,State, absente (pas de sérialisation numérique)',
+    !!hvCmd && !hvCmd.includes('Name,State,'));
+  t('Contrat PowerShell : propriété calculée Adapters conservée',
+    !!hvCmd && hvCmd.includes("@{n='Adapters'"));
+  // Fail-safe : même si un entier passait malgré le contrat, il ne déclenche
+  // pas la cadence medium (état inconnu → inactif → slow).
+  execMap = {
+    'powershell -NoProfile -Command "Get-VM':
+      '[{"Name":"srv01","State":3,"CPUUsage":8,"MemoryAssigned":1073741824,"Adapters":1}]'
+  };
+  r = await vms.collect();
+  t('Fail-safe : état numérique (énumération non convertie) → slow, pas de medium',
+    r.nextMs === TIERS.slow);
 
   // ── Restauration ──
   require('child_process').exec = realExec;

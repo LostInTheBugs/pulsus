@@ -54,7 +54,7 @@ async function dockerData() {
 // ------------------------------------------------------------- Hyper-V ------
 async function hyperv() {
   if (process.platform !== 'win32') return [];
-  const out = await run('powershell -NoProfile -Command "Get-VM | Select-Object Name,State,CPUUsage,MemoryAssigned,@{n=\'Adapters\';e={(@(Get-VMNetworkAdapter -VMName $_.Name -ErrorAction SilentlyContinue | Where-Object Status -eq \'Ok\')).Count}} | ConvertTo-Json -Compress"', 6000);
+  const out = await run('powershell -NoProfile -Command "Get-VM | Select-Object Name,@{n=\'State\';e={$_.State.ToString()}},CPUUsage,MemoryAssigned,@{n=\'Adapters\';e={(@(Get-VMNetworkAdapter -VMName $_.Name -ErrorAction SilentlyContinue | Where-Object Status -eq \'Ok\')).Count}} | ConvertTo-Json -Compress"', 6000);
   if (!out.trim()) return [];
   try {
     const parsed = JSON.parse(out.trim());
@@ -203,6 +203,10 @@ function prettyHypervisor(h) {
 // complet, VM arrêtées incluses (off/saved/paused) — seules ces états
 // comptent comme activité de virtualisation. Les VM arrêtées restent
 // affichées par collect() (l'état est normalisé en minuscules à la collecte).
+// Contrat (revue Fred 2026.12) : la commande force State en chaîne via
+// @{n='State';e={$_.State.ToString()}} — ConvertTo-Json sérialiserait
+// l'énumération VMState en numérique ({"State":1}) selon les versions de
+// PowerShell, et la comparaison ci-dessous ne verrait jamais d'état actif.
 const HV_ACTIVE_STATES = ['running', 'starting', 'resuming'];
 
 function computeNextMs(state, tiers) {
