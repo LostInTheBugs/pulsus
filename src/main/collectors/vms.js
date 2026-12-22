@@ -257,7 +257,9 @@ async function collect() {
       vms,
       // Prochaine échéance proposée au scheduler (collectors tick) :
       // medium si activité de virtualisation, slow sinon.
-      nextMs: computeNextMs({ docker, hv, vw, vb, q }, tierMs)
+      // Noms de propriétés attendus par computeNextMs : docker, hv, vmware,
+      // vbox, qemu (revue Fred 2026.12 — vw/vb/q ne matchaient rien).
+      nextMs: computeNextMs({ docker, hv, vmware: vw, vbox: vb, qemu: q }, tierMs)
     };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
