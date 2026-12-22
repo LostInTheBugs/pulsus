@@ -17,7 +17,23 @@ require.cache[require.resolve('electron')] = {
   exports: { app: { getPath: () => fakeUserData } }
 };
 
-const network = require('../src/main/collectors/network');
+const network = isolatedNetwork();
+
+// Isoler aussi les sources de secours propres à Windows et macOS.
+// Les scénarios peuvent ensuite remplacer chaque dépendance individuellement.
+function isolatedNetwork() {
+  const net = require('../src/main/collectors/network');
+  net._setDeps({
+    stats: async () => [],
+    ifaces: async () => [OK_IFACE],
+    gateway: async () => OK_GW,
+    routes: async () => OK_ROUTES,
+    adapterStats: async () => [],
+    netstatIB: async () => [],
+    netstatE: async () => null
+  });
+  return net;
+}
 
 let pass = 0, fail = 0;
 function t(name, cond) {
@@ -120,7 +136,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // jamais assigné faisait fetcher à chaque tick) et que le rafraîchissement
   // en arrière-plan ne re-fetch pas tant que le cache d'une heure est valide.
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const fresh = require('../src/main/collectors/network');
+  const fresh = isolatedNetwork();
   let fetches = 0;
   const realFetch = global.fetch;
   global.fetch = async (url) => {
@@ -141,7 +157,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
 
   // ── 8. WAN hors chemin critique + dédup (revue Fred 2026.12, point A) ─────
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f8 = require('../src/main/collectors/network');
+  const f8 = isolatedNetwork();
   f8._setDeps({
     stats: async () => [],
     ifaces: async () => [OK_IFACE],
@@ -161,7 +177,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
 
   // ── 9. Changement de réseau → cache WAN invalidé avant 1 h ────────────────
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f9 = require('../src/main/collectors/network');
+  const f9 = isolatedNetwork();
   let ifaces9 = [OK_IFACE];
   let fetch9 = 0;
   f9._setDeps({
@@ -191,7 +207,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
 
   // ── 10. Échec WAN → temporisation progressive ─────────────────────────────
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f10 = require('../src/main/collectors/network');
+  const f10 = isolatedNetwork();
   let downFetches = 0;
   global.fetch = async () => { downFetches++; throw new Error('net down'); };
   const rFail = await f10._wan();
@@ -205,7 +221,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
 
   // ── 11. Désactivation de la détection WAN (paramètres) ────────────────────
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f11 = require('../src/main/collectors/network');
+  const f11 = isolatedNetwork();
   f11.configure({ wanEnabled: false });
   let wan11 = 0;
   global.fetch = async () => { wan11++; return { json: async () => ({ ip: '1.2.3.4' }) }; };
@@ -224,7 +240,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // ── 12. Invalidation anticipée : interface avec trafic inconnue du cache ──
   // (VPN, Docker, adaptateur USB… — le cache medium ne doit pas figer la vue)
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f12 = require('../src/main/collectors/network');
+  const f12 = isolatedNetwork();
   f12.configure({ medium: 60000 }); // medium long : seul checkNetChange force une relecture
   let ifaces12 = 0;
   let stats12 = async () => [{ iface: 'eth0', rx_bytes: 1000, tx_bytes: 0 }];
@@ -253,7 +269,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // WAN activé → IP publique récupérée → WAN désactivé → snapshot vide →
   // réponse tardive éventuelle ignorée → WAN réactivé → nouvelle récupération.
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f13 = require('../src/main/collectors/network');
+  const f13 = isolatedNetwork();
   const baseDeps13 = {
     stats: async () => [],
     ifaces: async () => [OK_IFACE],
@@ -306,7 +322,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // Même transition, mais au niveau de wan() avec fetch stubbé : une réponse
   // ipify résolue APRÈS la désactivation ne repeuple ni cache ni retour.
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f13b = require('../src/main/collectors/network');
+  const f13b = isolatedNetwork();
   let resolveIp13;
   global.fetch = async (url) => {
     if (String(url).includes('ipify')) {
@@ -333,7 +349,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // juste après la récupération de l'IP doit empêcher le lancement de la
   // requête ip-api (confidentialité — aucune requête sortante de plus).
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f13c = require('../src/main/collectors/network');
+  const f13c = isolatedNetwork();
   let calls13c = [];
   let resolveIp13c;
   global.fetch = async (url) => {
@@ -359,7 +375,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // d'interrompre immédiatement la requête ipify en cours (au lieu de la
   // laisser se terminer puis ignorer sa réponse).
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f13d = require('../src/main/collectors/network');
+  const f13d = isolatedNetwork();
   let calls13d = [];
   let ipifyAborted13d = false;
   global.fetch = async (url, opts) => {
@@ -392,7 +408,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // (tableau Fred) : la résolution WAN échoue → collect() reste hors chemin
   // critique, l'échec compte, la fenêtre de backoff empêche tout re-fetch.
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f14 = require('../src/main/collectors/network');
+  const f14 = isolatedNetwork();
   f14._setDeps({
     stats: async () => [],
     ifaces: async () => [OK_IFACE],
@@ -422,7 +438,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   // passage en profil « temps réel » (1 s) → les tiers medium/slow échoient
   // et les relectures reprennent, sans redémarrage du collecteur.
   delete require.cache[require.resolve('../src/main/collectors/network')];
-  const f15 = require('../src/main/collectors/network');
+  const f15 = isolatedNetwork();
   let if15 = 0, rt15 = 0;
   f15._setDeps({
     stats: async () => [],
@@ -452,7 +468,7 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
   try {
     delete require.cache[require.resolve('../src/main/collectors/network')];
-    const f16 = require('../src/main/collectors/network');
+    const f16 = isolatedNetwork();
     let si16 = [{ iface: 'eth0', rx_bytes: 500 * 1048576, tx_bytes: 200 * 1048576 }];
     f16._setDeps({
       stats: async () => si16,
