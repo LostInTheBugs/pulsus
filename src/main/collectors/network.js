@@ -4,7 +4,6 @@ const { exec } = require('child_process');
 const { promisify } = require('util');
 const execP = promisify(exec);
 
-let staticIfaces = null;
 let wanInfo = null;
 let wanFetchedAt = 0;
 let lastJoinWarnAt = 0;
@@ -13,6 +12,43 @@ let prevBytes = new Map(); // clé iface -> { rx, tx, at } pour le calcul du dé
 let prevNetstat = null;    // { rx, tx, at } pour le repli netstat -e
 let lastNetstatAt = 0;
 let txBrokenWin = false;   // SentBytes cassé (latch, Windows uniquement)
+
+// --- Cadences internes (audit perf 2026.12) ----------------------------------
+// network reste officiellement tier fast : les débits ont besoin de 1-2 s.
+// Mais ses données n'ont pas toutes la même vitalité — trois cadences internes :
+//   fast   : compteurs d'octets + débits → chaque tick (pas de garde)
+//   medium : interfaces (+IPv4/IPv6), passerelle par défaut, vitesse lien
+//            → 10 s en profil normal ; réutilisées entre deux rafraîchissements
+//   slow   : table de routage → 60 s en profil normal (−96,7 % de lectures
+//            `ip -4 route` / `route print -4` quand la table ne bouge pas)
+//   cache  : IP publique + géo → 1 h (géographie réutilisée si l'IP ne change
+//            pas). En cas d'échec, les dernières métadonnées connues sont
+//            conservées plutôt que vidées.
+const DEFAULT_TIERS = { fast: 2000, medium: 10000, slow: 60000 }; // ≈ profil normal
+let tierMs = { ...DEFAULT_TIERS };
+let metaCache = null;   // { ifaces, defGw, at } — interfaces + passerelle (medium)
+let routesCache = null; // { routes, at } — table de routage (slow)
+
+// Intervalles du profil courant, fournis par collectors.applyProfile via
+// configure(). Plancher >= 1 s (cohérent avec vms).
+function configure(intervals) {
+  if (!intervals || typeof intervals !== 'object') return;
+  for (const k of ['fast', 'medium', 'slow']) {
+    const v = intervals[k];
+    if (Number.isFinite(v) && v >= 1000) tierMs[k] = v;
+  }
+}
+
+// Sources externes injectables (test) : le harnais les remplace pour compter
+// les appels réels sans dépendre du système ni du réseau.
+const deps = {
+  stats: () => si.networkStats(),
+  ifaces: () => si.networkInterfaces(),
+  gateway: () => si.networkGatewayDefault(),
+  routes: () => routes(),
+  wan: () => wan()
+};
+function _setDeps(over) { Object.assign(deps, over); }
 
 // --- Routes (best-effort, per-OS) -------------------------------------------
 async function routes() {
@@ -35,7 +71,7 @@ async function routes() {
     }
     return res.slice(0, 20);
   } catch {
-    return [];
+    return null; // erreur : routesCached() conserve le cache précédent
   }
 }
 
@@ -48,15 +84,21 @@ async function wan() {
     const ipRes = await fetch('https://api.ipify.org?format=json', { signal: ctrl.signal });
     const { ip } = await ipRes.json();
     let country = null, city = null, isp = null;
-    try {
-      const geoRes = await fetch(`http://ip-api.com/json/${ip}?fields=status,country,countryCode,city,isp`, { signal: ctrl.signal });
-      const geo = await geoRes.json();
-      if (geo.status === 'success') {
-        country = geo.country;
-        city = geo.city;
-        isp = geo.isp;
-      }
-    } catch { /* geo is best-effort */ }
+    if (wanInfo && wanInfo.ip === ip) {
+      // IP publique inchangée : géographie réutilisée — pas de 2e appel
+      // ip-api (« au changement d'IP publique ou expiration »).
+      ({ country, city, isp } = wanInfo);
+    } else {
+      try {
+        const geoRes = await fetch(`http://ip-api.com/json/${ip}?fields=status,country,countryCode,city,isp`, { signal: ctrl.signal });
+        const geo = await geoRes.json();
+        if (geo.status === 'success') {
+          country = geo.country;
+          city = geo.city;
+          isp = geo.isp;
+        }
+      } catch { /* geo is best-effort */ }
+    }
     clearTimeout(t);
     wanInfo = { ip, country, city, isp, fetchedAt: Date.now() };
     return wanInfo;
@@ -185,13 +227,45 @@ async function netstatIB() {
   }
 }
 
+// Métadonnées réseau (interfaces + passerelle) — cadence medium. Entre deux
+// rafraîchissements, le snapshot réutilise les dernières données connues.
+async function meta() {
+  if (metaCache && Date.now() - metaCache.at < tierMs.medium) return metaCache;
+  const [ifaces, defGw] = await Promise.all([
+    deps.ifaces().catch(() => null),
+    deps.gateway().catch(() => null)
+  ]);
+  // Échec complet : on garde les anciennes métadonnées et on retentera au tick
+  // suivant (un décrochage réseau ne doit pas faire disparaître la liste).
+  if (ifaces === null && defGw === null) {
+    return metaCache || { ifaces: [], defGw: null, at: 0 };
+  }
+  metaCache = {
+    ifaces: ifaces !== null ? ifaces : (metaCache ? metaCache.ifaces : []),
+    defGw: defGw !== null ? defGw : (metaCache ? metaCache.defGw : null),
+    at: Date.now()
+  };
+  return metaCache;
+}
+
+// Table de routage — cadence slow (60 s en profil normal). En cas d'échec,
+// le cache précédent est conservé ; sans cache, liste vide (comme avant).
+async function routesCached() {
+  if (routesCache && Date.now() - routesCache.at < tierMs.slow) return routesCache.routes;
+  const r = await deps.routes();
+  if (r !== null && r !== undefined) {
+    routesCache = { routes: r, at: Date.now() };
+  }
+  return routesCache ? routesCache.routes : [];
+}
+
 async function collect() {
   try {
-    const [stats0, ifaces, defGw, wanData] = await Promise.all([
-      si.networkStats().catch(() => []),
-      staticIfaces ? Promise.resolve(staticIfaces) : si.networkInterfaces().then(i => { staticIfaces = i; return i; }).catch(() => []),
-      si.networkGatewayDefault().catch(() => null),
-      wan()
+    const [stats0, metaData, routesData, wanData] = await Promise.all([
+      deps.stats().catch(() => []),
+      meta(),
+      routesCached(),
+      deps.wan()
     ]);
     // Source des stats par plateforme :
     // - darwin : netstat -ib direct (si.networkStats cassé sur macOS 26)
@@ -219,7 +293,7 @@ async function collect() {
     }
     let anyMatched = false;
     const now = Date.now();
-    const ifaceList = (ifaces || [])
+    const ifaceList = (metaData.ifaces || [])
       .filter(isUsefulIface)
       .map(i => {
         const s = matchStats(stats, i.iface, i.ifaceName);
@@ -244,7 +318,7 @@ async function collect() {
           txMBs,
           rxTotalGB: s ? Math.round(s.rx_bytes / 1073741824 * 100) / 100 : 0,
           txTotalGB: s ? Math.round(s.tx_bytes / 1073741824 * 100) / 100 : 0,
-          isDefault: defGw && defGw.iface === i.iface
+          isDefault: metaData.defGw && metaData.defGw.iface === i.iface
         };
       });
     // Les tunnels (utun/tap/tun) ne s'affichent que s'ils transportent du
@@ -295,13 +369,16 @@ async function collect() {
     return {
       ok: true,
       interfaces: visible,
-      defaultGateway: defGw ? { iface: defGw.iface, ip4: defGw.ip4 } : null,
+      defaultGateway: metaData.defGw ? { iface: metaData.defGw.iface, ip4: metaData.defGw.ip4 } : null,
       wan: wanData,
-      routes: await routes()
+      routes: routesData
     };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
 }
 
-module.exports = { collect, matchStats, computeRates, parseAdapterStats, parseNetstatTotals, parseNetstatIB, isUsefulIface, name: 'network' };
+module.exports = { collect, configure, matchStats, computeRates, parseAdapterStats,
+  parseNetstatTotals, parseNetstatIB, isUsefulIface, name: 'network',
+  // exports de test :
+  getTiers: () => ({ ...tierMs }), _setDeps };
