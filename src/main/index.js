@@ -311,7 +311,12 @@ function updateTrayBar(snap) {
   const bar = cfg.barMode || {};
   if (!bar.enabled) return;
   const histHost = snap && snap.host && snap.host.hostname ? snap.host.hostname : 'local';
-  const sample = history.last(histHost) || history.last('local') || history.sampleFrom(snap);
+  // Historique désactivé → record() n'écrit plus rien : history.last() servirait
+  // un échantillon FIGÉ à la date de désactivation (audit 2026.12 P2). Les
+  // valeurs instantanées de la barre viennent alors de la dernière collecte.
+  const sample = cfg.historyEnabled
+    ? (history.last(histHost) || history.last('local') || history.sampleFrom(snap || { modules: {} }))
+    : history.sampleFrom(snap || { modules: {} });
   const metrics = (Array.isArray(bar.metrics) && bar.metrics.length ? bar.metrics : ['cpu'])
     .filter(m => ['cpu', 'mem', 'gpu', 'temp', 'net'].includes(m));
   const style = ['num', 'graph', 'both'].includes(bar.style) ? bar.style : 'num';
@@ -454,7 +459,12 @@ function openDiffWindow(releases) {
 }
 
 // ------------------------------------------------------------ IPC handlers --
-function applyMode(cfg) {
+// (Re)démarre UNIQUEMENT les communications (serveur master / client esclave).
+// Extrait d'applyMode : config:set ne redémarre master/slave que si un réglage
+// qui les concerne change (voir COMM_KEYS) — audit 2026.12 P2 : avant, tout
+// config:set (thème, accent, niveau de logs…) coupait et relançait les
+// communications, perdant connexions esclaves et snapshots en vol.
+function applyComm(cfg) {
   masterServer.stop();
   slaveClient.stop();
   try {
@@ -478,10 +488,25 @@ function applyMode(cfg) {
       slaveClient.start(() => latestSnapshot);
     }
   } catch (e) {
-    logger.error('main', 'applyMode error:', e);
+    logger.error('main', 'applyComm error:', e);
   }
+}
+
+function applyMode(cfg) {
+  applyComm(cfg);
   collectors.setEnabled(cfg.modules);
+  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals, { wanEnabled: cfg.wanEnabled });
   rebuildTrayMenu();
+}
+
+// Clés capturées au démarrage de masterServer.start()/slaveClient.start()
+// (mode, ports, adresse d'écoute, IP/jeton du master, cadence push, syncMode).
+// Un config:set qui ne touche que d'autres clés (thème, logs, historique…)
+// n'a pas besoin de redémarrer les communications. autoApproveSlaves est lu
+// en direct à chaque connexion esclave — exclusion volontaire.
+const COMM_KEYS = ['mode', 'port', 'bindAddress', 'discoveryPort', 'masterIp', 'masterToken', 'pushIntervalMs', 'syncMode'];
+function commChanged(prev, next) {
+  return COMM_KEYS.some(k => prev[k] !== next[k]);
 }
 
 // Config poussée par le maître au slave (modules, cadence, logLevel, syncMode).
@@ -497,6 +522,9 @@ slaveClient.onConfig(clean => {
   // Appliquer réellement les modules (la boucle de collecte n'émet plus les
   // modules désactivés → ils disparaissent des snapshots poussés au master)
   collectors.setEnabled(next.modules);
+  // Le profil de perf n'est pas poussé par le maître (réglage local par
+  // machine) — réappliquer la config locale est idempotent et cohérent.
+  collectors.applyProfile(next.perfProfile, next.customIntervals, { wanEnabled: next.wanEnabled });
   logger.info('slave', 'remote config from master:', JSON.stringify(clean));
   // Refléter dans les fenêtres ouvertes (thème inchangé, mais modules…)
   for (const w of [widgetWin, settingsWin]) {
@@ -510,14 +538,15 @@ ipcMain.handle('config:get', () => ({ ...config.load(), portable: PORTABLE_MODE,
 // durcissement : un renderer compromis ne doit pas pouvoir écrire des clés
 // arbitraires dans la config). Seules les clés de DEFAULTS sont acceptées,
 // hors authToken (piloté uniquement par auth:regenerate). Les sous-objets
-// (modules, barMode, widget) sont filtrés clé par clé contre les DEFAULTS.
+// (modules, barMode, widget, customIntervals) sont filtrés clé par clé contre
+// les DEFAULTS.
 const CONFIG_SET_KEYS = new Set(Object.keys(config.DEFAULTS).filter(k => k !== 'authToken'));
 function sanitizeConfigPatch(patch) {
   const out = {};
   if (!patch || typeof patch !== 'object') return out;
   for (const [k, v] of Object.entries(patch)) {
     if (!CONFIG_SET_KEYS.has(k)) { logger.warn('config', 'config:set — clé refusée :', k); continue; }
-    if ((k === 'modules' || k === 'barMode' || k === 'widget') && v && typeof v === 'object') {
+    if ((k === 'modules' || k === 'barMode' || k === 'widget' || k === 'customIntervals') && v && typeof v === 'object') {
       const def = config.DEFAULTS[k];
       const sub = {};
       for (const sk of Object.keys(def)) {
@@ -536,8 +565,17 @@ function sanitizeConfigPatch(patch) {
 }
 
 ipcMain.handle('config:set', (_e, patch) => {
+  const prev = config.load();
   const next = config.set(sanitizeConfigPatch(patch));
-  applyMode(next);
+  // Communications redémarrées uniquement si un réglage qui les concerne
+  // change (COMM_KEYS) — un changement de thème/accent/logs ne coupe plus
+  // master/slave (audit 2026.12 P2). Les effets hors comm restent systématiques.
+  if (commChanged(prev, next)) applyComm(next);
+  collectors.setEnabled(next.modules);
+  // Cadence de collecte à chaud (audit perf 2026.12) — le profil ne touche
+  // pas les communications : pas de redémarrage master/slave.
+  collectors.applyProfile(next.perfProfile, next.customIntervals, { wanEnabled: next.wanEnabled });
+  rebuildTrayMenu();
   applyAutoStart(next);
   updater.start(next, onUpdateAvailable); // toggle checkUpdates → relance/arrête le timer
   // Restaurer l'icône radar si le mode barre est désactivé
@@ -577,7 +615,9 @@ ipcMain.handle('auth:regenerate', () => {
 });
 ipcMain.handle('open:settings', () => openSettings());
 ipcMain.handle('sysinfo:refresh', async () => {
-  await collectors.tick();
+  // `force` : actualisation manuelle → immédiate, la garde de cadence des
+  // modules medium/slow (dont vms) est ignorée (audit perf 2026.12).
+  await collectors.tick(true);
   return latestSnapshot;
 });
 ipcMain.handle('history:get', () => {
@@ -588,6 +628,8 @@ ipcMain.handle('history:get', () => {
   for (const k of keys) out[k] = history.series(host, k, cfg.historyMinutes);
   return { host, series: out, windowMs: (cfg.historyMinutes || 30) * 60 * 1000 };
 });
+// Stats d'exécution des collecteurs (durées, backoff) — lot B / mesure lot C.
+ipcMain.handle('perf:stats', () => collectors.getStats());
 // --- mises à jour ------------------------------------------------------------
 ipcMain.handle('update:check', () => updater.check());
 ipcMain.handle('update:last', () => updater.getLastCheck());
@@ -622,6 +664,9 @@ app.whenReady().then(() => {
     contents.on('will-navigate', e => e.preventDefault());
   });
   const cfg = config.load();
+  // Cadence de collecte selon le profil (audit perf 2026.12) — avant le
+  // premier tick pour que la config soit effective immédiatement.
+  collectors.applyProfile(cfg.perfProfile, cfg.customIntervals, { wanEnabled: cfg.wanEnabled });
   collectors.start(snap => {
     latestSnapshot = snap;
     history.record(snap.host && snap.host.hostname ? snap.host.hostname : 'local', snap);

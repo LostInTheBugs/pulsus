@@ -30,7 +30,8 @@ const config = require('../src/main/config');
 config.set({ mode: 'standalone', historyEnabled: true, pushIntervalMs: 2000 });
 const history = require('../src/main/history');
 
-const sample = timestamp => ({ timestamp, modules: { cpu: { ok: true, usage: 25 } } });
+// `at` par module : parité avec les snapshots réels (chaque collecte horodatée)
+const sample = timestamp => ({ timestamp, modules: { cpu: { ok: true, usage: 25, at: timestamp } } });
 
 function fail(msg) { console.error('TEST FAILED — ' + msg); process.exit(1); }
 const ok = [];
