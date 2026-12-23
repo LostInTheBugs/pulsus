@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('pulsus', {
   openSettings: () => ipcRenderer.invoke('open:settings'),
   refresh: () => ipcRenderer.invoke('sysinfo:refresh'),
   getHistory: () => ipcRenderer.invoke('history:get'),
+  getPerfStats: () => ipcRenderer.invoke('perf:stats'),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   getUpdate: () => ipcRenderer.invoke('update:last'),
   openUpdate: url => ipcRenderer.invoke('update:open', url),

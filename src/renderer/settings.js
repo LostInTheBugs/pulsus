@@ -31,6 +31,12 @@ async function load() {
   $('#autoApproveSlaves').checked = !!config.autoApproveSlaves;
   $('#masterIp').value = config.masterIp || '';
   $('#logLevel').value = config.logLevel || 'debug';
+  $('#perfProfile').value = config.perfProfile || 'normal';
+  const ci = config.customIntervals || { fast: 2, medium: 10, slow: 60 };
+  $('#customFast').value = ci.fast;
+  $('#customMedium').value = ci.medium;
+  $('#customSlow').value = ci.slow;
+  updateCustomIntervalsUI();
   $('#accent').value = config.accent || '#4fc3f7';
   $('#chartMode').value = config.chartMode || 'instant';
   $('#historyEnabled').checked = config.historyEnabled !== false;
@@ -46,6 +52,7 @@ async function load() {
   if (config.portable) $('#portable-hint').style.display = 'block';
   $('#checkUpdates').checked = config.checkUpdates !== false;
   $('#autoUpdate').checked = !!config.autoUpdate;
+  $('#wanEnabled').checked = config.wanEnabled !== false;
   $('#currentVersion').textContent = config.version || '—';
   // i18n : langue + étiquettes
   pulsusI18n.setLang(config.language || 'auto');
@@ -136,6 +143,13 @@ function updateModeUI(mode) {
   $('#slave-card').style.display = mode === 'slave' ? 'block' : 'none';
 }
 
+// Carte Performance : les intervalles personnalisés ne sont éditables que
+// pour le profil 'custom' (les profils prédéfinis ont leurs propres cadences).
+function updateCustomIntervalsUI() {
+  $('#custom-intervals').style.display = $('#perfProfile').value === 'custom' ? 'block' : 'none';
+}
+$('#perfProfile').addEventListener('change', updateCustomIntervalsUI);
+
 function renderModules() {
   const box = $('#modules');
   box.innerHTML = '';
@@ -215,6 +229,12 @@ $('#save').addEventListener('click', async () => {
       theme: document.body.dataset.theme || 'dark',
       accent: $('#accent').value,
       logLevel: $('#logLevel').value,
+      perfProfile: $('#perfProfile').value,
+      customIntervals: {
+        fast: parseInt($('#customFast').value, 10),
+        medium: parseInt($('#customMedium').value, 10),
+        slow: parseInt($('#customSlow').value, 10)
+      },
       chartMode: $('#chartMode').value,
       historyEnabled: $('#historyEnabled').checked,
       historyMinutes: parseInt($('#historyMinutes').value, 10) || 30,
@@ -224,6 +244,7 @@ $('#save').addEventListener('click', async () => {
       language: $('#language').value,
       checkUpdates: $('#checkUpdates').checked,
       autoUpdate: $('#autoUpdate').checked,
+      wanEnabled: $('#wanEnabled').checked,
       modules
     });
     status.className = 'status ok';

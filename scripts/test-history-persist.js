@@ -33,7 +33,8 @@ const HOST = 'persist-test';
 const snap = ts => ({
   timestamp: ts,
   host: { hostname: HOST },
-  modules: { cpu: { ok: true, usage: 12 }, memory: { ok: true, usagePct: 33 } }
+  // `at` par module : parité avec les snapshots réels (chaque collecte horodatée)
+  modules: { cpu: { ok: true, usage: 12, at: ts }, memory: { ok: true, usagePct: 33, at: ts } }
 });
 
 // 17 s de collecte continue à ~2,5 Hz — le flux ne s'arrête jamais.

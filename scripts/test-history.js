@@ -27,16 +27,19 @@ const master = require('../src/main/master/server');
 const slave = require('../src/main/slave/client');
 
 let tick = 0;
+let seq = 0; // horodatage monotone des modules (parité avec les snapshots réels :
+             // chaque collecte porte son `at` — l'historique échantillonne sur
+             // donnée neuve, lot B audit perf 2026.12)
 const fakeSnapshot = () => ({
   timestamp: Date.now(),
   host: { hostname: os.hostname(), platform: 'linux' },
   modules: {
-    cpu: { ok: true, usage: 10 + (tick++ % 50), speed: 3.2 },
-    memory: { ok: true, usagePct: 40 + (tick % 10) },
-    network: { ok: true, interfaces: [{ iface: 'eth0', rxMBs: 1.5, txMBs: 0.7 }] },
-    sensors: { ok: true, cpuTemp: 48 },
-    battery: { ok: true, present: false },
-    gpu: { ok: true, controllers: [{ utilizationPct: 25 }] }
+    cpu: { ok: true, usage: 10 + (tick++ % 50), speed: 3.2, at: Date.now() + (seq++) },
+    memory: { ok: true, usagePct: 40 + (tick % 10), at: Date.now() + seq },
+    network: { ok: true, interfaces: [{ iface: 'eth0', rxMBs: 1.5, txMBs: 0.7 }], at: Date.now() + seq },
+    sensors: { ok: true, cpuTemp: 48, at: Date.now() + seq },
+    battery: { ok: true, present: false, at: Date.now() + seq },
+    gpu: { ok: true, controllers: [{ utilizationPct: 25 }], at: Date.now() + seq }
   }
 });
 

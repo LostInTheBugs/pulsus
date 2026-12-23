@@ -25,6 +25,7 @@ Downloads and release notes: [GitHub releases](https://github.com/LostInTheBugs/
 - **Web dashboard** — served by the master (`http://localhost:8597`): all hosts with live resources, slave validation, **centralized logs** (host + level filters, auto-refresh), **historical curves** per host (📈 button), themes (◐ button)
 - **Centralized logs** — leveled logger (debug/info/warn/error) on every machine; slaves stream their logs to the master; log level configurable in settings
 - **Resource history** — compact in-memory samples (CPU, frequency, RAM, GPU, network, temperature, battery) on each machine; the master keeps the slaves' history too (10 min – 2 h window)
+- **Performance profiles** — collection frequency presets (Economy 5/30/120 s, Normal 2/10/60 s, Realtime 1/5/30 s, Battery 10/60/180 s, or Custom 1–3600 s per tier) applied live without restarting communications, keeping Pulsus unobtrusive on the machines it monitors
 - **Two chart modes** — *instant* values or *historical curves* (SVG area/line charts per metric), toggled live with the 📊/📈 button in the widget title bar or in settings
 - **Themes** — Dark (default), Light, AMOLED, Compact + custom accent color, applied live to the widget, settings window and web dashboard
 - **"In the bar" mode** — the tray/menu-bar icon shows live values: choose any combination of CPU, RAM, GPU, network ↓/↑ and temperature, in **numeric**, **sparkline** (mini history curves) or **both** styles; full details in the tooltip
