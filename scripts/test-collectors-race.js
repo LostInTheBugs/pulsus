@@ -114,7 +114,7 @@ async function scenario2() {
   collectors.setEnabled({ cpu: true });
 
   const poll = pollData(m);
-  await runLoop(10);
+  await runLoop(13); // la relance attend la fin réelle de la collecte expirée
   poll.stop();
 
   if (poll.observed.some(o => o.usage === 'STALE-LATE')) fail('réponse périmée (retard après timeout) réapparaît dans les données publiées');
@@ -128,10 +128,31 @@ async function scenario2() {
   m.collector = orig;
 }
 
+async function scenario3() {
+  console.log('Scenario 3 — collecte bloquée : pas d\'empilement après le timeout');
+  const m = collectors.MODULES.cpu;
+  const orig = m.collector;
+  let calls = 0;
+  m.collector = { name: 'cpu', collect: () => { calls++; return new Promise(() => {}); } };
+  m.last = 0; m.failStreak = 0;
+  collectors.setEnabled({ cpu: true });
+  await collectors.tick(true); // timeout à 8 s, la collecte reste en vol
+  if (m.data.ok !== false) fail('le timeout doit être publié comme une erreur');
+  await collectors.tick(true);
+  if (calls !== 1) fail(`collecteur relancé pendant que l'ancien tourne : ${calls} appels`);
+  m.pendingUntil = 0; // délai maximal écoulé → nouvel essai autorisé
+  m.collector = { name: 'cpu', collect: async () => ({ ok: true, usage: 'RECOVERED' }) };
+  await collectors.tick(true);
+  if (m.data.usage !== 'RECOVERED') fail('le collecteur doit repartir après le délai maximal');
+  ok.push('stuck collector: no pile-up, recovers');
+  m.collector = orig;
+}
+
 (async () => {
   try {
     await scenario1();
     await scenario2();
+    await scenario3();
   } catch (e) {
     fail(e.stack || String(e));
   }
