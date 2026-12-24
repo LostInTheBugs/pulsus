@@ -166,7 +166,7 @@ function openCfgModal(slave) {
     return `<label class="cfg-mod"><input type="checkbox" data-mod="${name}" ${checked ? 'checked' : ''}/>${name}</label>`;
   }).join('');
   document.getElementById('cfg-interval').value = String(cur.pushIntervalMs || 2000);
-  document.getElementById('cfg-loglevel').value = cur.logLevel || 'debug';
+  document.getElementById('cfg-loglevel').value = cur.logLevel || 'info';
   document.getElementById('cfg-status').textContent = '';
   cfgModal.classList.remove('hidden');
 }

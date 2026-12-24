@@ -23,18 +23,18 @@ let lastCheck = null;
 let timer = null;
 let etag = null;
 
-// '2026.08.031' → [2026, 8, 31] — accepte aussi '2026.8.44' (padding ignoré,
+// '2026.08.031' → [2026, 8, 31, 0], '2026.08.031-c2' → [2026, 8, 31, 2] — accepte aussi '2026.8.44' (padding ignoré,
 // la comparaison se fait sur les segments numériques)
 function parseVersion(v) {
-  const m = String(v || '').match(/(\d+)\.(\d+)\.(\d+)/);
-  return m ? [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)] : null;
+  const m = String(v || '').match(/(\d+)\.(\d+)\.(\d+)(?:-c(\d+))?/);
+  return m ? [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10), parseInt(m[4] || '0', 10)] : null;
 }
 
 function isNewerThan(current, latest) {
   const a = parseVersion(current);
   const b = parseVersion(latest);
   if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     if (a[i] !== b[i]) return b[i] > a[i];
   }
   return false;
@@ -45,7 +45,10 @@ function isNewerThan(current, latest) {
 function parseReleases(body) {
   try {
     const r = JSON.parse(body);
-    const list = Array.isArray(r) ? r : [r];
+    // GitHub trie par date de création, pas par version : une correction
+    // publiée après coup ne doit pas masquer une version plus haute.
+    const list = (Array.isArray(r) ? r : [r]).filter(x => x && x.tag_name).sort((a, b) =>
+      isNewerThan(a.tag_name, b.tag_name) ? 1 : isNewerThan(b.tag_name, a.tag_name) ? -1 : 0);
     const rel = list[0];
     if (!rel || !rel.tag_name) return null;
     return {
@@ -78,6 +81,31 @@ function parseRelease(body) {
 // ancienne (pour la fenêtre de différences).
 function collectNewer(current, releases) {
   return (releases || []).filter(r => isNewerThan(current, r.tag_name));
+}
+
+// Seules les URL HTTPS de GitHub sont remises au navigateur : elles transitent
+// par un renderer, qui pourrait être compromis (audit 2026.12).
+function isTrustedUrl(url) {
+  if (typeof url !== 'string') return false;
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  return u.protocol === 'https:' && /(^|\.)(github\.com|githubusercontent\.com)$/.test(u.hostname);
+}
+
+// Installateur adapté à la machine parmi les fichiers d'une release, ou null.
+// Windows : l'installateur, ou l'exe portable en mode portable.
+// macOS : le DMG de l'architecture (les deux sont publiés).
+function assetFor(release, platform, arch, portable) {
+  const assets = (release && release.assets) || [];
+  if (platform === 'win32') {
+    const exes = assets.filter(a => /\.exe$/i.test(a.name));
+    return exes.find(a => /portable/i.test(a.name) === !!portable) || null;
+  }
+  if (platform === 'darwin') {
+    const dmgs = assets.filter(a => /\.dmg$/i.test(a.name));
+    return dmgs.find(a => /arm64/i.test(a.name) === (arch === 'arm64')) || null;
+  }
+  return assets.find(a => /\.AppImage$/i.test(a.name)) || null;
 }
 
 function fetchLatest() {
@@ -164,4 +192,4 @@ function stop() {
   }
 }
 
-module.exports = { check, start, stop, isNewerThan, parseRelease, parseReleases, collectNewer, parseVersion, getLastCheck: () => lastCheck };
+module.exports = { isTrustedUrl, assetFor, check, start, stop, isNewerThan, parseRelease, parseReleases, collectNewer, parseVersion, getLastCheck: () => lastCheck };

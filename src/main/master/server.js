@@ -66,6 +66,14 @@ function tokenFromHeaderOrQuery(req, url) {
   return url.searchParams.get('token');
 }
 
+// URL d'une requête, ou null si elle est illisible. La base est FIXE : l'en-tête
+// Host est contrôlé par le client, et `new URL()` lève une exception s'il est
+// invalide — avant l'authentification, cela suffisait à bloquer le master
+// (revue 2026-12-24).
+function parseRequestUrl(req) {
+  try { return new URL(req.url, 'http://localhost'); } catch { return null; }
+}
+
 // allowCookie=false : le cookie ne compte pas (routes mutantes).
 function authorized(req, url, opts = {}) {
   const token = opts.allowCookie === false ? tokenFromHeaderOrQuery(req, url) : extractToken(req, url);
@@ -118,6 +126,8 @@ let slaveLogs = new Map(); // slaveId -> [entries] (logs centralisés des slaves
 let dashboards = new Set();
 let getSnapshot = null;
 let onSlavesChange = null;
+let onStartError = null;
+let keepAliveTimer = null;
 
 function loadSlaves() {
   try {
@@ -212,20 +222,35 @@ const REMOTE_KEYS = ['modules', 'pushIntervalMs', 'logLevel', 'syncMode'];
 function pushConfig(s) {
   if (!s || !wss) return;
   const cfg = config.load();
-  const payload = { type: 'config', config: { syncMode: cfg.syncMode, ...(s.remoteConfig || {}) } };
+  // Clés réinitialisées : on envoie la VALEUR PAR DÉFAUT, une seule fois. Un
+  // `null` était persisté tel quel par le slave (setInterval(…, null) → un
+  // snapshot par milliseconde — revue 2026-12-24).
+  const defaults = {};
+  for (const k of s.resetKeys || []) defaults[k] = config.DEFAULTS[k];
+  const payload = { type: 'config', config: { syncMode: cfg.syncMode, ...defaults, ...(s.remoteConfig || {}) } };
+  let sent = false;
   for (const ws of wss.clients) {
-    if (ws.slaveId === s.id) {
-      try { ws.send(JSON.stringify(payload)); } catch { /* ignore */ }
+    if (ws.slaveId === s.id && ws.readyState === 1) {
+      try { ws.send(JSON.stringify(payload)); sent = true; } catch { /* ignore */ }
     }
   }
+  // Slave hors ligne : la réinitialisation reste en attente jusqu'à son retour
+  if (sent && s.resetKeys) { s.resetKeys = null; saveSlaves(); }
 }
 
 function setSlaveConfig(id, patch) {
   const s = slaves.get(id);
   if (!s) return false;
-  const clean = {};
-  for (const k of REMOTE_KEYS) if (patch[k] !== undefined) clean[k] = patch[k];
-  s.remoteConfig = Object.keys(clean).length ? { ...(s.remoteConfig || {}), ...clean } : null;
+  // `null` = réinitialiser la clé ; valeur invalide = ignorée
+  const remote = { ...(s.remoteConfig || {}) };
+  const reset = new Set(s.resetKeys || []);
+  const valid = config.sanitizeRemote(patch);
+  for (const k of REMOTE_KEYS) {
+    if (patch[k] === null) { delete remote[k]; reset.add(k); }
+    else if (valid[k] !== undefined) { remote[k] = valid[k]; reset.delete(k); }
+  }
+  s.remoteConfig = Object.keys(remote).length ? remote : null;
+  s.resetKeys = reset.size ? [...reset] : null;
   saveSlaves();
   broadcastSlaves();
   if (s.status === 'approved') pushConfig(s);
@@ -265,17 +290,23 @@ function broadcastSnapshots() {
   if (onSlavesChange) onSlavesChange();
 }
 
-function start({ getSnapshot: gs, onChange }) {
+function start({ getSnapshot: gs, onChange, onError }) {
   if (server) return;
   getSnapshot = gs;
   onSlavesChange = onChange;
+  onStartError = onError || null;
   loadSlaves();
   // Jeton d'authentification : généré au premier démarrage du master, persisté
   if (!config.load().authToken) config.set({ authToken: crypto.randomBytes(24).toString('hex') });
   const cfg = config.load();
 
-  server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host}`);
+  const handleRequest = (req, res) => {
+    const url = parseRequestUrl(req);
+    if (!url) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'bad request' }));
+      return;
+    }
     const auth = authorized(req, url);
     const authNoCookie = authorized(req, url, { allowCookie: false });
     const deny = () => { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'unauthorized' })); };
@@ -346,7 +377,8 @@ function start({ getSnapshot: gs, onChange }) {
     }
     if (url.pathname === '/api/history') {
       // Historique des ressources : master + slaves (fenêtre en minutes)
-      const masterName = (getSnapshot && getSnapshot().host && getSnapshot().host.hostname) || 'master';
+      const snap = getSnapshot ? getSnapshot() : null; // null avant la première collecte
+      const masterName = (snap && snap.host && snap.host.hostname) || 'master';
       const host = url.searchParams.get('host');
       const minutes = parseInt(url.searchParams.get('minutes'), 10) || config.load().historyMinutes || 30;
       const keys = ['cpu', 'cpuSpeed', 'mem', 'gpu', 'netRx', 'netTx', 'temp', 'batt'];
@@ -397,19 +429,40 @@ function start({ getSnapshot: gs, onChange }) {
       return;
     }
     res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', ...SECURITY_HEADERS });
-    fs.createReadStream(full).pipe(res);
+    fs.createReadStream(full).on('error', () => res.destroy()).pipe(res);
+  };
+
+  // Filet : aucune requête ne doit pouvoir faire tomber le process principal
+  const srv = http.createServer((req, res) => {
+    try {
+      handleRequest(req, res);
+    } catch (e) {
+      logger.error('master', 'request error:', e && e.message ? e.message : e);
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'internal error' }));
+    }
   });
+  server = srv;
 
   wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
+  // `ws` relaie les erreurs du serveur HTTP (port déjà utilisé…) : sans
+  // handler, l'exception n'est pas interceptée. On arrête proprement, pour
+  // qu'un changement de port dans les paramètres puisse redémarrer le master.
+  wss.on('error', e => {
+    if (server !== srv) return;
+    logger.error('master', 'cannot listen on', cfg.bindAddress + ':' + cfg.port, '—', e.code || e.message);
+    stop();
+    if (onStartError) onStartError(e, cfg);
+  });
   wss.on('connection', (ws, req) => {
     const ip = req.socket.remoteAddress;
     // Authentification : le jeton passe en query string (/ws?token=…), ou en
     // cookie pour les dashboards déjà connectés. Refus avant tout traitement.
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    const url = parseRequestUrl(req);
     // Anti cross-site WebSocket hijacking : si un en-tête Origin est présent
     // (navigateur → dashboard), il doit être localhost/loopback/une IP du
     // master. Les clients natifs (slaves) n'envoient pas d'Origin.
-    if (!authorized(req, url) || (req.headers.origin && !checkOrigin(req.headers.origin))) {
+    if (!url || !authorized(req, url) || (req.headers.origin && !checkOrigin(req.headers.origin))) {
       dlog('websocket rejected (unauthorized or bad origin) from', ip);
       ws.close(4401, 'unauthorized');
       return;
@@ -420,6 +473,7 @@ function start({ getSnapshot: gs, onChange }) {
     ws.on('message', raw => {
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'hello') {
         const s = upsertSlave(msg, ip);
         ws.slaveId = s.id;
@@ -427,7 +481,7 @@ function start({ getSnapshot: gs, onChange }) {
         ws.send(JSON.stringify({ type: 'welcome', status: s.status, id: s.id, pushIntervalMs: config.load().pushIntervalMs }));
         // Pousser la config distante (syncMode + remoteConfig) dès la connexion
         if (s.status === 'approved') pushConfig(s);
-      } else if (msg.type === 'snapshot' && ws.slaveId) {
+      } else if (msg.type === 'snapshot' && ws.slaveId && msg.data && typeof msg.data === 'object') {
         const s = slaves.get(ws.slaveId);
         if (s && s.status === 'approved') {
           s.snapshot = msg.data;
@@ -437,7 +491,7 @@ function start({ getSnapshot: gs, onChange }) {
         }
       } else if (msg.type === 'logs' && ws.slaveId) {
         const s = slaves.get(ws.slaveId);
-        if (s && msg.logs && msg.logs.length) appendSlaveLogs(s.id, msg.logs);
+        if (s && Array.isArray(msg.logs)) appendSlaveLogs(s.id, msg.logs);
       } else if (msg.type === 'subscribe') {
         dashboards.add(ws);
         ws.send(JSON.stringify({ type: 'slaves', list: listSlaves() }));
@@ -453,7 +507,7 @@ function start({ getSnapshot: gs, onChange }) {
     });
   });
 
-  const keepAlive = setInterval(() => {
+  keepAliveTimer = setInterval(() => {
     for (const ws of wss.clients) {
       if (!ws.isAlive) { ws.terminate(); continue; }
       ws.isAlive = false;
@@ -461,11 +515,11 @@ function start({ getSnapshot: gs, onChange }) {
     }
   }, 15000);
 
-  server.on('close', () => clearInterval(keepAlive));
   // bindAddress : '127.0.0.1' par défaut (DEFAULTS) — l'exposition LAN est un
   // choix explicite ('0.0.0.0' dans les paramètres). Ne jamais écouter en dur
   // sur 0.0.0.0 (régression T1/2026.08.045, couverte par test-auth.js)
   server.listen(cfg.port, cfg.bindAddress, () => {
+    if (server !== srv) return; // arrêté avant la fin du démarrage
     // Broadcast régulier des snapshots vers les dashboards
     snapshotsTimer = setInterval(broadcastSnapshots, cfg.pushIntervalMs);
     // Mode pull / both : le master demande régulièrement les snapshots
@@ -473,8 +527,16 @@ function start({ getSnapshot: gs, onChange }) {
   });
 
   // --- Découverte UDP : répond aux broadcasts PULSUS_DISCOVER des slaves ---
-  udpSock = dgram.createSocket('udp4');
-  udpSock.on('message', (msg, rinfo) => {
+  const udp = dgram.createSocket('udp4');
+  udpSock = udp;
+  // Port de découverte indisponible : le master reste utilisable (les slaves
+  // peuvent se connecter par IP), seule la découverte automatique est perdue.
+  udp.on('error', e => {
+    logger.warn('master', 'UDP discovery unavailable on port', cfg.discoveryPort, '—', e.code || e.message);
+    if (udpSock === udp) udpSock = null;
+    try { udp.close(); } catch { /* déjà fermé */ }
+  });
+  udp.on('message', (msg, rinfo) => {
     try {
       const req = JSON.parse(msg.toString());
       // Compat transition : les esclaves < 2026.09.001 diffusent encore SYSMON_DISCOVER
@@ -482,21 +544,22 @@ function start({ getSnapshot: gs, onChange }) {
         dlog('PULSUS_DISCOVER from', rinfo.address + ':' + rinfo.port, '(' + (req.name || '?') + ')');
         // La réponse ne contient JAMAIS le jeton — service de découverte uniquement
         const reply = JSON.stringify({ type: 'PULSUS_MASTER', name: os.hostname(), port: cfg.port });
-        udpSock.send(reply, 0, reply.length, rinfo.port, rinfo.address);
+        udp.send(reply, 0, reply.length, rinfo.port, rinfo.address);
         // Compat transition : les esclaves < 2026.09.001 n'écoutent que SYSMON_MASTER
         const legacy = JSON.stringify({ type: 'SYSMON_MASTER', name: os.hostname(), port: cfg.port });
-        udpSock.send(legacy, 0, legacy.length, rinfo.port, rinfo.address);
+        udp.send(legacy, 0, legacy.length, rinfo.port, rinfo.address);
         logger.info('master', 'discovery reply sent to', rinfo.address + ':' + rinfo.port, '(' + (req.name || '?') + ')');
       }
     } catch { /* ignore */ }
   });
-  udpSock.bind(cfg.discoveryPort, () => {
-    udpSock.setBroadcast(true);
+  udp.bind(cfg.discoveryPort, () => {
+    if (udpSock === udp) udp.setBroadcast(true);
   });
   return server;
 }
 
 function stop() {
+  if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
   if (wss) { for (const ws of wss.clients) ws.terminate(); wss.close(); wss = null; }
   if (snapshotsTimer) { clearInterval(snapshotsTimer); snapshotsTimer = null; }
   if (pullTimer) { clearInterval(pullTimer); pullTimer = null; }

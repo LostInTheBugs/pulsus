@@ -397,36 +397,45 @@ function applyAutoStart(cfg) {
 }
 
 // --- mises à jour : téléchargement, autoUpdate, fenêtre de différences -------
-// Artefact adapté à la plateforme (.exe / .dmg / .AppImage) parmi les assets
-// de la release GitHub ; null si aucun asset ne correspond.
-function assetForPlatform(release) {
-  const pat = process.platform === 'win32' ? /\.exe$/i
-    : process.platform === 'darwin' ? /\.dmg$/i
-    : /\.AppImage$/i;
-  return (release.assets || []).find(a => pat.test(a.name)) || null;
-}
-
 // Pas de remplacement de binaire en place (hors périmètre, risqué) : on lance
-// le téléchargement de l'artefact adapté dans le navigateur (dossier de
-// téléchargements) puis on ouvre ce dossier.
+// le téléchargement de l'installateur dans le navigateur, puis on ouvre le
+// dossier de téléchargements. Sans installateur adapté : page de la release.
+function openTrusted(url) {
+  if (!updater.isTrustedUrl(url)) { logger.warn('updater', 'URL refusée :', String(url)); return false; }
+  shell.openExternal(url);
+  return true;
+}
+const platformAsset = release => updater.assetFor(release, process.platform, process.arch, PORTABLE_MODE);
+
 function downloadUpdate(release) {
-  const asset = assetForPlatform(release);
-  if (asset && asset.url) shell.openExternal(asset.url);
-  else shell.openExternal(release.html_url || release.url);
-  try { shell.openPath(app.getPath('downloads')); } catch { /* ignore */ }
+  const asset = platformAsset(release);
+  if (!asset) return openTrusted(release.html_url);
+  if (!openTrusted(asset.url)) return false;
+  shell.openPath(app.getPath('downloads')).catch(() => {});
+  return true;
 }
 
-// autoUpdate : une nouvelle version détectée déclenche le téléchargement +
-// une notification système (sans redémarrage automatique).
+// Textes des notifications système, dans la langue de l'application
+function tr(fr, en) {
+  const l = config.load().language;
+  return (l === 'auto' ? app.getLocale() : l).startsWith('fr') ? fr : en;
+}
+function notify(title, body) {
+  try { new Notification({ title, body }).show(); } catch { /* indisponible (Linux sans daemon) */ }
+}
+
+// autoUpdate : télécharge chaque nouvelle version UNE SEULE fois (le contrôle
+// tourne toutes les heures) et prévient l'utilisateur, sans redémarrage.
 function onUpdateAvailable(result) {
-  if (!config.load().autoUpdate) return;
-  downloadUpdate(result);
-  try {
-    new Notification({
-      title: 'Pulsus — mise à jour ' + (result.latest || ''),
-      body: 'Téléchargement de la nouvelle version démarré (dossier Téléchargements).'
-    }).show();
-  } catch { /* notification indisponible (Linux sans daemon) */ }
+  const cfg = config.load();
+  const release = result.releases && result.releases[0];
+  if (!cfg.autoUpdate || !release || cfg.lastAutoUpdate === release.tag_name) return;
+  // Installateur pas encore publié : on réessaiera au prochain contrôle
+  if (!platformAsset(release) || !downloadUpdate(release)) return;
+  config.set({ lastAutoUpdate: release.tag_name });
+  notify('Pulsus ' + release.tag_name, tr(
+    'Téléchargement de la nouvelle version démarré (dossier Téléchargements).',
+    'Downloading the new version (Downloads folder).'));
 }
 
 let diffWin = null;
@@ -476,9 +485,13 @@ function applyComm(cfg) {
           if (widgetWin && !widgetWin.isDestroyed()) {
             widgetWin.webContents.send('slaves', masterServer.listSlaves());
           }
-        }
+        },
+        onError: (e, c) => notify('Pulsus', e.code === 'EADDRINUSE'
+          ? tr(`Le port ${c.port} est déjà utilisé : le maître n'a pas démarré. Changez le port dans les paramètres.`,
+            `Port ${c.port} is already in use: the master did not start. Change the port in Settings.`)
+          : tr(`Le maître n'a pas démarré : ${e.message}`, `The master did not start: ${e.message}`))
       });
-      logger.info('main', 'master server started on port', cfg.port);
+      logger.info('main', 'master server starting on port', cfg.port);
       // Piège réseau : en local uniquement, la découverte UDP annonce le master
       // mais les slaves distants ne peuvent pas s'y connecter (refus TCP)
       if (cfg.bindAddress === '127.0.0.1') {
@@ -540,7 +553,7 @@ ipcMain.handle('config:get', () => ({ ...config.load(), portable: PORTABLE_MODE,
 // hors authToken (piloté uniquement par auth:regenerate). Les sous-objets
 // (modules, barMode, widget, customIntervals) sont filtrés clé par clé contre
 // les DEFAULTS.
-const CONFIG_SET_KEYS = new Set(Object.keys(config.DEFAULTS).filter(k => k !== 'authToken'));
+const CONFIG_SET_KEYS = new Set(Object.keys(config.DEFAULTS).filter(k => k !== 'authToken' && k !== 'lastAutoUpdate'));
 function sanitizeConfigPatch(patch) {
   const out = {};
   if (!patch || typeof patch !== 'object') return out;
@@ -636,17 +649,8 @@ ipcMain.handle('update:last', () => updater.getLastCheck());
 // N'ouvre que des URL HTTPS pointant vers GitHub (les liens de release
 // viennent de l'API GitHub) — un renderer compromis ne doit pas pouvoir
 // faire ouvrir une URL arbitraire dans le navigateur (audit 2026.12).
-ipcMain.handle('update:open', (_e, url) => {
-  if (typeof url !== 'string') return false;
-  let parsed;
-  try { parsed = new URL(url); } catch { return false; }
-  const ok = parsed.protocol === 'https:'
-    && (/(^|\.)github\.com$/.test(parsed.hostname) || /(^|\.)githubusercontent\.com$/.test(parsed.hostname));
-  if (!ok) { logger.warn('updater', 'update:open refusé :', url); return false; }
-  shell.openExternal(url);
-  return true;
-});
-ipcMain.handle('update:download', (_e, release) => { if (release) downloadUpdate(release); });
+ipcMain.handle('update:open', (_e, url) => openTrusted(url));
+ipcMain.handle('update:download', (_e, release) => (release && typeof release === 'object' ? downloadUpdate(release) : false));
 ipcMain.handle('update:diff', () => {
   const u = updater.getLastCheck();
   openDiffWindow(u && u.releases ? u.releases : []);
