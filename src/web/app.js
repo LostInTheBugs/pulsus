@@ -81,7 +81,6 @@ setInterval(() => { if (!logsPanel.classList.contains('hidden')) refreshLogs(); 
 // --- courbes historiques par hôte ---------------------------------------------
 let historyData = null;
 let curvesMode = false;
-const HIST_KEYS = ['cpu', 'mem', 'gpu', 'netRx', 'netTx', 'temp'];
 async function refreshHistory() {
   try {
     const r = await api('/api/history?minutes=30');
@@ -167,7 +166,7 @@ function openCfgModal(slave) {
     return `<label class="cfg-mod"><input type="checkbox" data-mod="${name}" ${checked ? 'checked' : ''}/>${name}</label>`;
   }).join('');
   document.getElementById('cfg-interval').value = String(cur.pushIntervalMs || 2000);
-  document.getElementById('cfg-loglevel').value = cur.logLevel || 'debug';
+  document.getElementById('cfg-loglevel').value = cur.logLevel || 'info';
   document.getElementById('cfg-status').textContent = '';
   cfgModal.classList.remove('hidden');
 }

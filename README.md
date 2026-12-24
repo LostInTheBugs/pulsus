@@ -29,14 +29,14 @@ Downloads and release notes: [GitHub releases](https://github.com/LostInTheBugs/
 - **Two chart modes** — *instant* values or *historical curves* (SVG area/line charts per metric), toggled live with the 📊/📈 button in the widget title bar or in settings
 - **Themes** — Dark (default), Light, AMOLED, Compact + custom accent color, applied live to the widget, settings window and web dashboard
 - **"In the bar" mode** — the tray/menu-bar icon shows live values: choose any combination of CPU, RAM, GPU, network ↓/↑ and temperature, in **numeric**, **sparkline** (mini history curves) or **both** styles; full details in the tooltip
-- **Update detection** — checks GitHub for new releases at startup then every 6 hours (test builds included); ⬆ badge in the widget, notification in settings with a "View release" button, and a pill on the web dashboard — all linking to the GitHub release page (check can be disabled in settings)
+- **Update detection** — checks GitHub for new releases at startup then every hour (test builds included); ⬆ badge in the widget, notification in settings with a "View release" button, and a pill on the web dashboard — all linking to the GitHub release page (check can be disabled in settings)
 
 ## Platform support
 
 | Platform | Status |
 |----------|--------|
 | Windows  | ✅ Installer (NSIS) + portable exe |
-| macOS    | ✅ DMG (arm64, Apple Silicon) — unsigned build: right-click → Open on first launch |
+| macOS    | ✅ DMG (Apple Silicon and Intel) — unsigned build: right-click → Open on first launch |
 | Linux    | ✅ AppImage + deb |
 
 ## Upgrading from SysMon

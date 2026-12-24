@@ -41,7 +41,6 @@ const fakeSnapshot = () => ({
 });
 
 let receivedConfig = null;
-let snapCount = 0;
 
 master.start({ getSnapshot: fakeSnapshot, onChange: () => {} });
 setTimeout(() => {
@@ -52,7 +51,6 @@ setTimeout(() => {
     // ne sont plus collectés → plus dans les snapshots poussés
     if (cfg.modules) enabledModules = { ...enabledModules, ...cfg.modules };
   });
-  slave.onStatus(s => { if (s.status === 'connected') snapCount++; });
   slave.start(fakeSnapshot);
 }, 300);
 

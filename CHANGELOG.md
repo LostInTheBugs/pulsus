@@ -2,6 +2,53 @@
 
 All notable changes to Pulsus are documented in this file.
 
+## [2026.12.006] — 2026-12-24
+
+### Security
+
+- **An unauthenticated request could freeze the master.** A malformed `Host`
+  header raised an uncaught exception before the token was checked. URLs are
+  now parsed against a fixed base (invalid ones get a 400), and no request
+  error can reach the main process any more.
+- **`update:download` now validates URLs** like `update:open` does: HTTPS on
+  GitHub only.
+
+### Fixed
+
+- **Resetting a slave's configuration from the dashboard flooded the master**
+  (about 900 snapshots per second instead of one every 2 s, and it survived a
+  restart). The master now sends the default values, and keeps the reset
+  pending if the slave is offline. Slaves reject invalid values, and an
+  already affected `config.json` is repaired on startup.
+- **Port already in use**: the master no longer raises an uncaught exception;
+  it stops cleanly, notifies the user, and restarts once the port is changed.
+  If only the UDP discovery port is taken, the master keeps running.
+- **UDP discovery errors on a slave** (no network) are handled.
+- **Stuck collectors no longer pile up**: after a timeout, a collector is not
+  started again while the previous run is still in flight (60 s at most).
+- **Automatic update** downloads the installer instead of opening the release
+  page, once per version instead of at every hourly check. It picks the right
+  file: installer or portable on Windows, Apple Silicon or Intel on macOS.
+- **`-cX` fix releases are detected**, and releases are sorted by version.
+
+### Added
+
+- **Performance profiles**: Economy, Normal, Realtime, Battery or Custom
+  collection frequency, applied live.
+- **Public IP detection can be disabled**; it no longer delays snapshots, is
+  cached for one hour and backs off on failure.
+- Adaptive virtualization polling, network caches by data type, backoff for
+  failing collectors, per-collector timings, performance benchmark
+  (`scripts/perf-baseline.js`).
+- **Releases now include the installers** (Windows, macOS, Linux), built by
+  GitHub Actions once tests and lint pass.
+
+### Changed
+
+- Machine uptime is displayed instead of the app's; changing a theme or a log
+  level no longer restarts master/slave communications.
+- `npm run lint` runs ESLint; collector and discovery tests are stricter.
+
 ## [2026.12.005] — 2026-12-21
 
 ### Fixed

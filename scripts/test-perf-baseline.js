@@ -115,7 +115,7 @@ fakeCp.execSync = cmd => {
   return 'ok';
 };
 fakeCp.execFileSync = fakeCp.execSync;
-fakeCp.spawn = (file, args) => {
+fakeCp.spawn = (_file, _args) => {
   const child = { once(ev, h) { if (ev === 'exit') setTimeout(() => h(0, null), 0); } };
   return child;
 };

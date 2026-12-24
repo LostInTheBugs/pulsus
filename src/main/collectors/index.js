@@ -68,6 +68,11 @@ let onSnapshot = null;
 let enabled = null;
 
 const MODULE_TIMEOUT_MS = 8000;
+// Après un timeout, la collecte tourne encore (une promesse ne s'annule pas).
+// On ne relance pas le collecteur tant qu'elle n'est pas terminée, sinon les
+// processus (PowerShell, docker…) s'empilent. Au-delà de ce délai, on la
+// considère perdue et on réessaie.
+const STUCK_MAX_MS = 60000;
 
 // Backoff des collecteurs en échec (audit perf 2026.12 — « réduction
 // automatique de la fréquence des collecteurs régulièrement en échec ») :
@@ -134,6 +139,7 @@ async function tick(force) {
     // chaque seconde alors qu'un collecteur peut mettre jusqu'à 8 s — sans cette
     // garde, la réponse lente (ancienne) écrasait la réponse rapide (récente).
     if (m.busy) return;
+    if (m.pending && now < m.pendingUntil) return; // collecte expirée toujours en vol
     // `force` : rafraîchissement manuel (IPC sysinfo:refresh) — « actualisation
     // manuelle → immédiate », la garde de cadence est ignorée.
     if (!force && now - m.last < effectiveInterval(m)) return;
@@ -141,8 +147,13 @@ async function tick(force) {
     m.busy = true;
     const mySeq = ++m.seq; // seule l'exécution la plus récente peut écrire son résultat
     const startedAt = Date.now(); // horodatage individuel de la mesure
+    let run = null;
+    let settled = false;
     try {
-      const res = await withTimeout(m.collector.collect(), MODULE_TIMEOUT_MS);
+      run = Promise.resolve(m.collector.collect());
+      const done = () => { settled = true; if (m.pending === run) m.pending = null; };
+      run.then(done, done);
+      const res = await withTimeout(run, MODULE_TIMEOUT_MS);
       const durMs = Date.now() - startedAt; // coût réel de la collecte (audit perf 2026.12)
       recordRun(m, durMs, !!(res && res.ok));
       // Cadence adaptative : le collecteur peut proposer sa prochaine échéance
@@ -156,6 +167,7 @@ async function tick(force) {
         : { at: startedAt, durationMs: durMs, ok: false, error: res ? res.error : 'unknown' };
       logger.debug('collectors', 'module', m.collector.name, '→', m.data.ok ? 'OK' : 'ERR ' + m.data.error, `(${durMs}ms)`);
     } catch (e) {
+      if (run && !settled) { m.pending = run; m.pendingUntil = Date.now() + STUCK_MAX_MS; }
       const durMs = Date.now() - startedAt; // timeout compris : la collecte a coûté durMs
       recordRun(m, durMs, false);
       if (mySeq !== m.seq) return;

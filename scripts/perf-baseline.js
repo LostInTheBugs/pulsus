@@ -64,7 +64,7 @@ function parsePsTime(s) {
   const dash = str.indexOf('-');
   if (dash > 0) { days = Number(str.slice(0, dash)) || 0; str = str.slice(dash + 1); }
   const parts = str.split(':').map(Number);
-  let sec = 0;
+  let sec;
   if (parts.length >= 3) sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
   else if (parts.length === 2) sec = parts[0] * 60 + parts[1];
   else sec = parts[0] || 0;
@@ -229,7 +229,7 @@ function createChildInstrument() {
       try { const r = oExecFileSync.apply(this, arguments); record(nm, t0, null); return r; }
       catch (e) { record(nm, t0, e); throw e; }
     };
-    cp.spawn = function (file, args, opts) {
+    cp.spawn = function (file, args, _opts) {
       const flat = String(file) + ' ' + (Array.isArray(args) ? args.join(' ') : '');
       if (SAMPLER_RE.test(flat)) return oSpawn.apply(this, arguments);
       const t0 = Date.now(), nm = cmdName(file);
@@ -533,7 +533,6 @@ async function runBenchmark(opts) {
   const profileResults = {};
   for (const profile of opts.profiles) {
     if (opts.phases.includes(2)) {
-      // eslint-disable-next-line no-await-in-loop
       const r = await phase2(profile);
       profileResults[profile] = r;
     }

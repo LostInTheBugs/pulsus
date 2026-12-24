@@ -3,7 +3,6 @@
 // connexion WebSocket et push des snapshots.
 
 const dgram = require('dgram');
-const path = require('path');
 const { WebSocket } = require('ws');
 const config = require('../config');
 const logger = require('../logger');
@@ -57,10 +56,16 @@ function broadcastDiscovery() {
         }
       } catch { /* ignore */ }
     });
+    // Sans handler, une erreur UDP n'est pas interceptée
+    sock.on('error', e => {
+      dlog('discovery error:', e.code || e.message);
+      try { sock.close(); } catch { /* déjà fermé */ }
+      resolve(null);
+    });
     sock.bind(() => {
       sock.setBroadcast(true);
       for (const target of subnetBroadcasts()) {
-        sock.send(payload, 0, payload.length, cfg.discoveryPort, target);
+        sock.send(payload, 0, payload.length, cfg.discoveryPort, target, () => { /* cible injoignable : on tente les autres */ });
       }
       dlog('discovery broadcast sent, targets:', subnetBroadcasts().join(','));
       // timeout de découverte : 2.5s puis abandon
@@ -75,11 +80,9 @@ function notifyStatus(status, extra) {
 }
 
 // Config poussée par le master (modules, cadence, niveau de logs, syncMode).
-// Seuls ces champs sont acceptés — jamais mode/masterIp (pas de boucle).
-const REMOTE_ACCEPTED = ['modules', 'pushIntervalMs', 'logLevel', 'syncMode'];
+// Seuls ces champs, validés par config.sanitizeRemote, sont acceptés — jamais mode/masterIp (pas de boucle).
 function applyRemoteConfig(cfgPatch, sock) {
-  const clean = {};
-  for (const k of REMOTE_ACCEPTED) if (cfgPatch[k] !== undefined) clean[k] = cfgPatch[k];
+  const clean = config.sanitizeRemote(cfgPatch);
   if (!Object.keys(clean).length) return;
   dlog('remote config applied:', JSON.stringify(clean));
   config.set(clean);

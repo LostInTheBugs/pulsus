@@ -123,7 +123,7 @@ const st = (rx, tx) => ({ iface: 'eth0', rx_bytes: rx, tx_bytes: tx });
     t('win : netadapter → débit lu', snap.interfaces[0].rxMBs > 0);
     t('win : fenêtre de mémorisation → si non re-sondé (stats == 1)', calls.stats === 1);
     await sleep(600);
-    snap = await net.collect();
+    await net.collect();
     t('win : fenêtre de mémorisation → si toujours non re-sondé (stats == 1)', calls.stats === 1);
     // Le perfmon est réparé : la réévaluation à expiration doit revenir à si.
     net._setStatsMemoryMs(150);
@@ -289,11 +289,11 @@ const st = (rx, tx) => ({ iface: 'eth0', rx_bytes: rx, tx_bytes: tx });
     t('win : latch SentBytes cassé → netstat -e consulté pour le TX',
       calls.netstatE === 1);
     siBroken = true;
-    let snap = await net.collect(); // si cassé → bascule netadapter (TX sain) → latch reset
+    await net.collect(); // si cassé → bascule netadapter (TX sain) → latch reset
     t('win : changement de source → latch réinitialisé (netstat -e non reconsulté)',
       calls.netstatE === 1);
     await sleep(600);
-    snap = await net.collect(); // netadapter sain : le bloc TX ne doit plus tirer
+    const snap = await net.collect(); // netadapter sain : le bloc TX ne doit plus tirer
     t('win : latch reset → netstat -e toujours non reconsulté (count == 1)',
       calls.netstatE === 1);
     t('win : après bascule → débit netadapter présent, reset sans pic',

@@ -3,9 +3,7 @@
 // Couvre : comparaison de versions (dont le padding T9), parse de la réponse
 // GitHub (objet/tableau), agrégation de plusieurs releases (notes complètes,
 // plus de troncature à 400), traitement du 304 (ETag/If-None-Match).
-const path = require('path');
 const os = require('os');
-const fs = require('fs');
 const https = require('https');
 
 // Stub electron (updater require app.getVersion)
@@ -30,6 +28,31 @@ check('null latest', !updater.isNewerThan('2026.08.031', null));
 check('padding: 2026.8.45 > 2026.08.044', updater.isNewerThan('2026.08.044', '2026.8.45'));
 check('padding: 2026.8.44 == 2026.08.044', !updater.isNewerThan('2026.08.044', '2026.8.44'));
 check('padding: 2026.08.044 < 2026.8.45', !updater.isNewerThan('2026.8.45', '2026.08.044'));
+
+// corrections -cX (convention AAAA.MM.NNN-cX)
+check('c1 > base', updater.isNewerThan('2026.12.006', '2026.12.006-c1'));
+check('c10 > c2', updater.isNewerThan('2026.12.006-c2', '2026.12.006-c10'));
+check('base < c1 (pas de retour arrière)', !updater.isNewerThan('2026.12.006-c1', '2026.12.006'));
+check('version suivante > c9', updater.isNewerThan('2026.12.006-c9', '2026.12.007'));
+const unordered = updater.parseReleases(JSON.stringify([{ tag_name: '2026.12.005-c1' }, { tag_name: '2026.12.006' }]));
+check('tri par version, pas par date', unordered.latest === '2026.12.006');
+
+// URL remises au navigateur : HTTPS GitHub uniquement
+check('url GitHub acceptée', updater.isTrustedUrl('https://github.com/LostInTheBugs/pulsus/releases'));
+for (const bad of ['http://github.com/x', 'file:///etc/passwd', 'https://evilgithub.com/x', 'https://github.com.evil.io/x', 'https://github.com@evil.io/x', null, {}]) {
+  check('url refusée ' + JSON.stringify(bad), !updater.isTrustedUrl(bad));
+}
+
+// choix de l'installateur (noms produits par electron-builder)
+const V = '2026.12.006';
+const rel = { assets: [`Pulsus-${V}-portable.exe`, `Pulsus-Setup-${V}.exe`, `Pulsus-${V}-x64.dmg`, `Pulsus-${V}-arm64.dmg`, `Pulsus-${V}-x86_64.AppImage`, `Pulsus-${V}-amd64.deb`].map(name => ({ name, url: 'https://github.com/' + name })) };
+const pick = (...a) => (updater.assetFor(rel, ...a) || {}).name;
+check('win : installateur', pick('win32', 'x64', false) === `Pulsus-Setup-${V}.exe`);
+check('win portable : exe portable', pick('win32', 'x64', true) === `Pulsus-${V}-portable.exe`);
+check('mac arm64', pick('darwin', 'arm64') === `Pulsus-${V}-arm64.dmg`);
+check('mac intel', pick('darwin', 'x64') === `Pulsus-${V}-x64.dmg`);
+check('linux', pick('linux', 'x64') === `Pulsus-${V}-x86_64.AppImage`);
+check('release sans fichier', updater.assetFor({ assets: [] }, 'linux', 'x64') === null);
 
 // 2. parse de la réponse GitHub (tableau + objet) — compat parseRelease
 const relArr = updater.parseRelease(JSON.stringify([{ tag_name: '2026.08.033', html_url: 'https://github.com/LostInTheBugs/pulsus/releases/tag/2026.08.033', body: 'Notes de release', prerelease: true }]));

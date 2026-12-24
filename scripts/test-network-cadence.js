@@ -96,13 +96,13 @@ const OK_ROUTES = [{ dest: 'default', gateway: '10.0.0.1', isDefault: true }];
 
   // ── 3. Tick 3 (+1,3 s) : medium (1 s) échu, slow (2 s) pas encore ─────────
   await sleep(1000);
-  snap = await network.collect();
+  await network.collect();
   t('tick 3 (+1,3 s) : interfaces+passerelle rafraîchies, routes toujours en cache',
     calls.stats === 3 && calls.ifaces === 2 && calls.gateway === 2 && calls.routes === 1);
 
   // ── 4. Tick 4 (+2,5 s) : slow (2 s) échu → routes relues ──────────────────
   await sleep(1200);
-  snap = await network.collect();
+  await network.collect();
   t('tick 4 (+2,5 s) : routes rafraîchies (slow échu), medium aussi échu',
     calls.stats === 4 && calls.routes === 2 && calls.ifaces === 3 && calls.gateway === 3);
 
