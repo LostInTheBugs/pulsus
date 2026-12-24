@@ -276,7 +276,7 @@ function ensureBarCanvas() {
         img.onerror = () => resolve(null);
         img.src = svgUrl;
       });
-    <\/script></body></html>`
+    </script></body></html>`
   ));
   barCanvasReady = new Promise(r => barCanvasWin.webContents.once('did-finish-load', r));
   barCanvasWin.on('closed', () => { barCanvasWin = null; barCanvasReady = null; });

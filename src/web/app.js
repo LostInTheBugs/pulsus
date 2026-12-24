@@ -81,7 +81,6 @@ setInterval(() => { if (!logsPanel.classList.contains('hidden')) refreshLogs(); 
 // --- courbes historiques par hôte ---------------------------------------------
 let historyData = null;
 let curvesMode = false;
-const HIST_KEYS = ['cpu', 'mem', 'gpu', 'netRx', 'netTx', 'temp'];
 async function refreshHistory() {
   try {
     const r = await api('/api/history?minutes=30');

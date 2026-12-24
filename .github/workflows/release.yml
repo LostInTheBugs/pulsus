@@ -7,7 +7,23 @@ on:
 permissions:
   contents: write
 jobs:
+  # Audit 2026.12 P3 : la publication est conditionnée à la CI — un tag poussé
+  # sur un commit qui ne passe pas les tests/lint ne publie aucune release.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+        env:
+          CI: "true"
   release:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

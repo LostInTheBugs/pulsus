@@ -10,7 +10,7 @@
     "start": "electron .",
     "start:no-sandbox": "electron . --no-sandbox",
     "test": "node scripts/run-all.js",
-    "lint": "node scripts/check-version.js",
+    "lint": "node scripts/check-version.js && eslint .",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:linux": "electron-builder --linux",
@@ -88,7 +88,10 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "electron": "^44.0.0",
-    "electron-builder": "^26.15.3"
+    "electron-builder": "^26.15.3",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }

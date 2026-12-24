@@ -129,7 +129,7 @@ function loadSlaves() {
 
 function saveSlaves() {
   try {
-    const arr = [...slaves.values()].map(({ snapshot, ...s }) => s);
+    const arr = [...slaves.values()].map(({ snapshot: _snapshot, ...s }) => s);
     fs.writeFileSync(path.join(config.configPath(), '..', 'slaves.json'), JSON.stringify(arr, null, 2));
   } catch { /* non-fatal */ }
 }

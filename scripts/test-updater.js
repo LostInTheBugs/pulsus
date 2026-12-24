@@ -3,9 +3,7 @@
 // Couvre : comparaison de versions (dont le padding T9), parse de la réponse
 // GitHub (objet/tableau), agrégation de plusieurs releases (notes complètes,
 // plus de troncature à 400), traitement du 304 (ETag/If-None-Match).
-const path = require('path');
 const os = require('os');
-const fs = require('fs');
 const https = require('https');
 
 // Stub electron (updater require app.getVersion)
