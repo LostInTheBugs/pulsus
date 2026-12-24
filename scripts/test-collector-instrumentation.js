@@ -25,7 +25,6 @@ function t(name, cond) {
   if (cond) { pass++; console.log('  ok   ' + name); }
   else { fail++; console.log('  FAIL ' + name); }
 }
-const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ── 1. backoff (pur) ──────────────────────────────────────────────────────
 const collectors = require('../src/main/collectors');

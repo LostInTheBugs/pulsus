@@ -22,7 +22,7 @@ const capturedCmds = []; // commandes complètes reçues (contrats PowerShell)
 const realExec = require('child_process').exec;
 require('child_process').exec = function (cmd, opts, cb) {
   capturedCmds.push(String(cmd));
-  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  if (typeof opts === 'function') cb = opts;
   for (const [prefix, out] of Object.entries(execMap)) {
     if (String(cmd).startsWith(prefix)) { setTimeout(() => cb(null, out, ''), 0); return; }
   }
@@ -214,7 +214,7 @@ const TIERS = vms.getTierMs(); // module frais : { fast: 1000, medium: 5000, slo
   };
   siState = { dockerInfo: null, dockerAll: [] };
   capturedCmds.length = 0;
-  r = await vms.collect();
+  await vms.collect();
   const hvCmd = capturedCmds.find(c => c.startsWith('powershell -NoProfile -Command "Get-VM'));
   t('Contrat PowerShell : Get-VM force State en chaîne (propriété calculée .ToString())',
     !!hvCmd && hvCmd.includes('.ToString()') && hvCmd.includes("@{n='State'"));
