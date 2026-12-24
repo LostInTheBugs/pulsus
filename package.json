@@ -1,7 +1,7 @@
 {
   "name": "pulsus",
   "productName": "Pulsus",
-  "version": "2026.12.005",
+  "version": "2026.12.006",
   "description": "Pulsus — cross-platform system monitoring widget (Windows/macOS/Linux) with master/slave mode and web dashboard",
   "main": "src/main/index.js",
   "author": "LostInTheBugs",
@@ -45,12 +45,17 @@
       ],
       "icon": "build/icon.ico"
     },
+    "portable": {
+      "artifactName": "Pulsus-${version}-portable.${ext}"
+    },
     "nsis": {
+      "artifactName": "Pulsus-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
     },
     "linux": {
+      "artifactName": "Pulsus-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -70,6 +75,7 @@
       "maintainer": "LostInTheBugs"
     },
     "mac": {
+      "artifactName": "Pulsus-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",

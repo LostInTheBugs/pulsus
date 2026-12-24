@@ -36,7 +36,7 @@ Downloads and release notes: [GitHub releases](https://github.com/LostInTheBugs/
 | Platform | Status |
 |----------|--------|
 | Windows  | ✅ Installer (NSIS) + portable exe |
-| macOS    | ✅ DMG (arm64, Apple Silicon) — unsigned build: right-click → Open on first launch |
+| macOS    | ✅ DMG (Apple Silicon and Intel) — unsigned build: right-click → Open on first launch |
 | Linux    | ✅ AppImage + deb |
 
 ## Upgrading from SysMon
